@@ -19,10 +19,15 @@ jobs:
 
       - name: Syntax check all tracked Lua files
         run: |
-          git ls-files '*.lua' | while IFS= read -r f; do
-            luajit -e 'assert(loadfile(arg[1]))' "$f"
-            echo "OK: $f"
-          done
+          git ls-files '*.lua' | luajit -e '
+            local n = 0
+            for f in io.lines() do
+              assert(loadfile(f))
+              print("OK: " .. f)
+              n = n + 1
+            end
+            assert(n > 0, "no lua files found")
+          '
 
       - name: Run luacheck
         run: luacheck .
