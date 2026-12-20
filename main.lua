@@ -35,6 +35,7 @@ local MAX_LINE_CACHE_PAGES = 48
 
 local PRESET_LABELS = {
     classic_ruled = _("Classic ruled"),
+    notebook_page = _("Notebook page"),
     text_tracker = _("Follow text lines"),
     dotted_notebook = _("Dotted notebook"),
     dashed_guide = _("Dashed guide"),
@@ -44,6 +45,7 @@ local PRESET_LABELS = {
 local LINE_MODE_LABELS = {
     uniform = _("Uniform grid (matches font & spacing)"),
     per_line = _("Follow actual text lines"),
+    hybrid = _("Hybrid (follow text + fill blank space)"),
 }
 
 local LINE_STYLE_LABELS = {
@@ -642,7 +644,7 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local need_page_anchor = (self.cfg.line_mode == "uniform" and self.cfg.uniform_anchor == "per_page")
     local need_measured_cols = (self.cfg.line_reach == "text_width")
         and (not self._measured_cols or #self._measured_cols < #cols)
-    if self.cfg.line_mode == "per_line" or need_rhythm or need_page_anchor or need_measured_cols then
+    if self.cfg.line_mode == "per_line" or self.cfg.line_mode == "hybrid" or need_rhythm or need_page_anchor or need_measured_cols then
         clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
@@ -683,6 +685,7 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         clustered_by_col = clustered,
         cached_rhythm = self._rhythm_cache,
         anchor_y = anchor_screen_y,
+        img_coverage = metrics.img_coverage,
     })
 
     if #lines == 0 then
@@ -979,6 +982,25 @@ function BetweenTheLines:addToMainMenu(menu_items)
             sub_item_table = self:_makeRadioItems(
                 "uniform_anchor", LinesConfig.UNIFORM_ANCHORS, UNIFORM_ANCHOR_LABELS
             ),
+        },
+        {
+            text_func = function()
+                local v = self.cfg.hybrid_max_gap_lines
+                local label = v == 0 and _("unlimited") or tostring(v)
+                return self:_markOverride(T(_("Max lines to fill in a gap: %1"), label), "hybrid_max_gap_lines")
+            end,
+            enabled_func = function() return self.cfg.line_mode == "hybrid" end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:_openSpinSetting({
+                    key = "hybrid_max_gap_lines",
+                    title = _("Max lines to fill in a gap"),
+                    info = _("Maximum blank lines ruled inside a gap in hybrid mode (0 = unlimited)."),
+                    step = 1,
+                    hold_step = 3,
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
         },
         {
             text_func = function()

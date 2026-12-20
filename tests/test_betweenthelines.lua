@@ -447,6 +447,86 @@ do
     local l_len_uni = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, font_size_px = 30, line_spacing_pct = 100 })
     checkEq(l_len_uni[1].x0, cols[1].text_x0, "F3: uniform mode falls back to text_width")
     cfg.line_reach = "screen_inset"
+
+    -- F1: hybrid mode (chapter-end extension, 2-line gap fill, 6-line gap cap, image trailing cap, empty page)
+    cfg.line_mode = "hybrid"
+    cfg.line_v_offset = 0
+    cfg.hybrid_max_gap_lines = 3
+    local hyb_rhythm = { step_y = 36, anchor_y = 120, modal_h = 26 }
+    -- Chapter-end page: 3 lines near top -> rules extend down to y_max
+    local ch_end = {
+        { x0 = 70, y0 = 100, x1 = 900, y1 = 126 },
+        { x0 = 70, y0 = 136, x1 = 900, y1 = 162 },
+        { x0 = 70, y0 = 172, x1 = 400, y1 = 198 },
+    }
+    local l_end = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { ch_end }, cached_rhythm = hyb_rhythm, img_coverage = 0,
+    })
+    check(#l_end > 25, "F1: chapter-end page fills trailing blank space to y_max")
+    -- With img_coverage > 0, trailing extension capped at hybrid_max_gap_lines (3)
+    local l_end_img = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { ch_end }, cached_rhythm = hyb_rhythm, img_coverage = 0.2,
+    })
+    check(#l_end_img <= 9, "F1: image coverage caps trailing extension lines to max_gap")
+
+    -- 2-line gap (delta = 3*36 = 108) -> 2 evenly spaced gap rules using column span even under line_length
+    cfg.line_reach = "line_length"
+    local gap2_page = {
+        { x0 = 90, y0 = 200, x1 = 400, y1 = 226 },
+        { x0 = 90, y0 = 308, x1 = 400, y1 = 334 },
+    }
+    local l_gap2 = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { gap2_page }, cached_rhythm = hyb_rhythm, img_coverage = 0.1,
+    })
+    local mid_rules = 0
+    local gap_uses_col_span = false
+    for i = 1, #l_gap2 do
+        if l_gap2[i].y > 225 and l_gap2[i].y < 325 then
+            mid_rules = mid_rules + 1
+            if l_gap2[i].x1 == cols[1].text_x1 then gap_uses_col_span = true end
+        end
+    end
+    checkEq(mid_rules, 2, "F1: 2-line gap gets 2 evenly spaced rules")
+    check(gap_uses_col_span, "F1+F3: hybrid gap rules use text column width under line_length")
+
+    -- 6-line gap (delta = 7*36 = 252) stays empty under max_gap=3, fills all 6 under max_gap=0
+    cfg.line_reach = "screen_inset"
+    local gap6_page = {
+        { x0 = 90, y0 = 200, x1 = 800, y1 = 226 },
+        { x0 = 90, y0 = 452, x1 = 800, y1 = 478 },
+    }
+    local l_gap6_capped = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { gap6_page }, cached_rhythm = hyb_rhythm, img_coverage = 0.1,
+    })
+    local mid6_capped = 0
+    for i = 1, #l_gap6_capped do
+        if l_gap6_capped[i].y > 225 and l_gap6_capped[i].y < 470 then mid6_capped = mid6_capped + 1 end
+    end
+    checkEq(mid6_capped, 0, "F1: 6-line gap stays empty when max_gap=3")
+
+    cfg.hybrid_max_gap_lines = 0
+    local l_gap6_unlim = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { gap6_page }, cached_rhythm = hyb_rhythm, img_coverage = 0.1,
+    })
+    local mid6_unlim = 0
+    for i = 1, #l_gap6_unlim do
+        if l_gap6_unlim[i].y > 225 and l_gap6_unlim[i].y < 470 then mid6_unlim = mid6_unlim + 1 end
+    end
+    checkEq(mid6_unlim, 6, "F1: 6-line gap fills all 6 lines when max_gap=0 (unlimited)")
+    cfg.hybrid_max_gap_lines = 3
+
+    -- Empty page falls back to uniform grid
+    local l_empty = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { {} }, cached_rhythm = hyb_rhythm,
+    })
+    check(#l_empty > 25, "F1: empty page falls back to uniform grid")
+    cfg.line_mode = "uniform"
 end
 
 -- ============================================================================

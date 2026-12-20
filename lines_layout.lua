@@ -552,6 +552,126 @@ function LinesLayout.computeRuledLines(params)
         return lines, updated_rhythm
     end
 
+    if cfg.line_mode == "hybrid" then
+        local known_mh = updated_rhythm and updated_rhythm.modal_h or nil
+        local step_y = (updated_rhythm and updated_rhythm.step_y) or fallback_step
+        if step_y < 10 then step_y = 10 end
+        local anchor_y = params.anchor_y
+        if anchor_y == nil then
+            anchor_y = updated_rhythm and updated_rhythm.anchor_y or nil
+        end
+        local max_gap = cfg.hybrid_max_gap_lines or 3
+        local has_images = (params.img_coverage or 0) > 0
+        local pad = floor(2 * scale + 0.5)
+        local use_line_len = (cfg.line_reach == "line_length")
+
+        for c = 1, #cols do
+            local col = cols[c]
+            local lx0, lx1 = computeLineSpan(col, cfg, scale)
+            local y_min = col.y0 + v_inset
+            local y_max = col.y1 - 1 - v_inset
+            local col_lines = clustered_by_col and clustered_by_col[c]
+            if col_lines and #col_lines > 0 and cfg.body_text_only then
+                col_lines = LinesLayout.filterBodyLines(col_lines, known_mh)
+            end
+
+            if not col_lines or #col_lines == 0 then
+                -- Empty page: fall back to uniform grid using book step & anchor
+                if y_max > y_min then
+                    local base_y = anchor_y and (anchor_y + v_offset)
+                        or (max(y_min, col.text_y0 + step_y * 0.82) + v_offset)
+                    local k_start = ceil((y_min - base_y) / step_y)
+                    local y = base_y + k_start * step_y
+                    while y <= y_max + 0.001 do
+                        local iy = floor(y + 0.5)
+                        if iy >= y_min and iy <= y_max then
+                            lines[#lines + 1] = { x0 = lx0, x1 = lx1, y = iy }
+                        end
+                        y = y + step_y
+                    end
+                end
+            else
+                -- Build column rules: leading extension + text lines + gap fills + trailing extension
+                local col_out = {}
+                local bases = {}
+                local text_y_min = col.y0 + 1
+                local text_y_max = col.y1 - 1
+                for i = 1, #col_lines do
+                    local b = col_lines[i]
+                    local by = estimateBaselineY(b) + v_offset
+                    bases[i] = by
+                    local iy = floor(by + 0.5)
+                    if iy >= text_y_min and iy <= text_y_max then
+                        local sx0, sx1 = lx0, lx1
+                        if use_line_len then
+                            sx0 = max(col.x0, floor(b.x0 - pad + 0.5))
+                            sx1 = min(col.x1 - 1, floor(b.x1 + pad + 0.5))
+                        end
+                        if sx1 >= sx0 then
+                            col_out[#col_out + 1] = { x0 = sx0, x1 = sx1, y = iy }
+                        end
+                    end
+                end
+
+                -- Internal gaps between consecutive text baselines
+                for i = 1, #bases - 1 do
+                    local delta = bases[i + 1] - bases[i]
+                    local n = floor(delta / step_y + 0.5) - 1
+                    if n >= 1 and (max_gap == 0 or n <= max_gap) then
+                        local gap_step = delta / (n + 1)
+                        for k = 1, n do
+                            local iy = floor(bases[i] + k * gap_step + 0.5)
+                            if iy >= text_y_min and iy <= text_y_max then
+                                col_out[#col_out + 1] = { x0 = lx0, x1 = lx1, y = iy }
+                            end
+                        end
+                    end
+                end
+
+                -- Leading extension above first line
+                local added_top = 0
+                local y_up = bases[1] - step_y
+                while y_up >= y_min - 0.001 do
+                    if has_images and max_gap > 0 and added_top >= max_gap then
+                        break
+                    end
+                    local iy = floor(y_up + 0.5)
+                    if iy >= y_min and iy <= y_max then
+                        col_out[#col_out + 1] = { x0 = lx0, x1 = lx1, y = iy }
+                        added_top = added_top + 1
+                    end
+                    y_up = y_up - step_y
+                end
+
+                -- Trailing extension below last line
+                local added_bot = 0
+                local y_dn = bases[#bases] + step_y
+                while y_dn <= y_max + 0.001 do
+                    if has_images and max_gap > 0 and added_bot >= max_gap then
+                        break
+                    end
+                    local iy = floor(y_dn + 0.5)
+                    if iy >= y_min and iy <= y_max then
+                        col_out[#col_out + 1] = { x0 = lx0, x1 = lx1, y = iy }
+                        added_bot = added_bot + 1
+                    end
+                    y_dn = y_dn + step_y
+                end
+
+                sort(col_out, function(a, b) return a.y < b.y end)
+                local last_y = nil
+                for i = 1, #col_out do
+                    local seg = col_out[i]
+                    if not last_y or seg.y - last_y >= 4 then
+                        lines[#lines + 1] = seg
+                        last_y = seg.y
+                    end
+                end
+            end
+        end
+        return lines, updated_rhythm
+    end
+
     -- "uniform" grid mode: use book-wide rhythm step (frozen after 12 samples),
     -- falling back to single-page measurement or font-size estimate.
     -- Measure each column at most once and reuse the result.

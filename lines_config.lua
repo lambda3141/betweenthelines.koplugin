@@ -15,7 +15,7 @@ local min = math.min
 
 local LinesConfig = {}
 
-LinesConfig.LINE_MODES = { "uniform", "per_line" }
+LinesConfig.LINE_MODES = { "uniform", "per_line", "hybrid" }
 LinesConfig.LINE_STYLES = { "solid", "dotted", "dashed" }
 LinesConfig.LINE_REACHES = { "screen_inset", "text_width", "line_length", "edge_to_edge" }
 LinesConfig.UNIFORM_ANCHORS = { "per_page", "fixed" }
@@ -26,6 +26,7 @@ LinesConfig.COLOR_TINTS = { "neutral", "notebook_blue", "warm_sepia" }
 
 LinesConfig.PRESET_ORDER = {
     "classic_ruled",
+    "notebook_page",
     "text_tracker",
     "dotted_notebook",
     "dashed_guide",
@@ -46,6 +47,7 @@ LinesConfig.DEFAULTS = {
     line_thickness = 1,             -- 1 or 2 px
     line_darkness = 25,             -- 5..85% darkness
     body_text_only = false,         -- exclude headings/drop caps/footnotes in per-line & hybrid modes
+    hybrid_max_gap_lines = 3,       -- 0..10 (0 = unlimited) max blank rules filled in a gap
 
     -- Layout & smart behavior
     uniform_anchor = "per_page",    -- "per_page" | "fixed"
@@ -68,6 +70,7 @@ LinesConfig.PRESET_KEYS = {
     "line_darkness",
     "line_tint",
     "body_text_only",
+    "hybrid_max_gap_lines",
 }
 
 LinesConfig.PRESET_KEY_SET = {}
@@ -86,6 +89,15 @@ LinesConfig.LAYOUT_KEYS = {
 LinesConfig.PRESETS = {
     classic_ruled = {
         line_mode = "uniform",
+        line_style = "solid",
+        line_reach = "screen_inset",
+        line_inset = 24,
+        line_thickness = 1,
+        line_darkness = 25,
+        line_tint = "neutral",
+    },
+    notebook_page = {
+        line_mode = "hybrid",
         line_style = "solid",
         line_reach = "screen_inset",
         line_inset = 24,
@@ -156,6 +168,7 @@ LinesConfig.NUMERIC_BOUNDS = {
     line_v_offset = { -16, 16 },
     line_thickness = { 1, 2 },
     line_darkness = { 5, 85 },
+    hybrid_max_gap_lines = { 0, 10 },
     image_hide_threshold = { 15, 85 },
 }
 
