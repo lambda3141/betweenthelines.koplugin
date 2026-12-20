@@ -22,7 +22,7 @@ LinesConfig.UNIFORM_ANCHORS = { "per_page", "fixed" }
 LinesConfig.FOOTER_MODES = { "above_footer", "behind_footer" }
 LinesConfig.TWO_PAGE_MODES = { "split", "continuous" }
 LinesConfig.NIGHT_MODES = { "adapt", "disable" }
-LinesConfig.COLOR_TINTS = { "neutral", "notebook_blue", "warm_sepia" }
+LinesConfig.COLOR_TINTS = { "neutral", "notebook_blue", "warm_sepia", "custom" }
 
 LinesConfig.PRESET_ORDER = {
     "classic_ruled",
@@ -60,7 +60,8 @@ LinesConfig.DEFAULTS = {
     night_mode_behavior = "adapt",  -- "adapt" | "disable"
     night_darkness_custom = false,  -- use separate darkness in Night Mode
     night_line_darkness = 25,       -- 5..85% darkness in Night Mode
-    line_tint = "neutral",          -- "neutral" | "notebook_blue" | "warm_sepia"
+    line_tint = "neutral",          -- "neutral" | "notebook_blue" | "warm_sepia" | "custom"
+    custom_tint_hex = "#4A6FA5",    -- #RRGGBB for line_tint == "custom"
 }
 
 LinesConfig.PRESET_KEYS = {
@@ -71,6 +72,7 @@ LinesConfig.PRESET_KEYS = {
     "line_thickness",
     "line_darkness",
     "line_tint",
+    "custom_tint_hex",
     "body_text_only",
     "hybrid_max_gap_lines",
 }
@@ -175,6 +177,18 @@ LinesConfig.NUMERIC_BOUNDS = {
     image_hide_threshold = { 15, 85 },
 }
 
+LinesConfig.VALIDATORS = {
+    custom_tint_hex = function(v, fallback)
+        if type(v) == "string" then
+            local trimmed = v:match("^%s*(.-)%s*$")
+            if trimmed:match("^#%x%x%x%x%x%x$") then
+                return trimmed:upper()
+            end
+        end
+        return fallback
+    end,
+}
+
 local function clampInt(val, lo, hi, fallback)
     local n = tonumber(val)
     if not n or n ~= n then
@@ -241,6 +255,8 @@ function LinesConfig.normalize(saved)
         elseif LinesConfig.NUMERIC_BOUNDS[k] then
             local b = LinesConfig.NUMERIC_BOUNDS[k]
             cfg[k] = clampInt(v, b[1], b[2], default_val)
+        elseif LinesConfig.VALIDATORS[k] then
+            cfg[k] = LinesConfig.VALIDATORS[k](v, default_val)
         else
             cfg[k] = v ~= nil and v or default_val
         end
@@ -260,9 +276,20 @@ function LinesConfig.applyPreset(cfg, preset_name)
     return cfg
 end
 
+local function parseHexRGB(hex)
+    if type(hex) ~= "string" then
+        return 74, 111, 165
+    end
+    local r, g, b = hex:match("^#(%x%x)(%x%x)(%x%x)$")
+    if not r then
+        return 74, 111, 165
+    end
+    return tonumber(r, 16), tonumber(g, 16), tonumber(b, 16)
+end
+
 --- Resolve a single role color `{ r, g, b, g8, is_color }` for a given darkness
 -- percentage (0..100) and tint name.
-function LinesConfig.resolveRoleColor(darkness_pct, tint_name, is_night, use_color)
+function LinesConfig.resolveRoleColor(darkness_pct, tint_name, is_night, use_color, custom_hex)
     local tint = use_color and tint_name or "neutral"
     local is_color = (tint ~= "neutral")
     local pct = (darkness_pct or 25) / 100
@@ -275,7 +302,25 @@ function LinesConfig.resolveRoleColor(darkness_pct, tint_name, is_night, use_col
 
     if not is_night then
         local base = 255 * (1.0 - pct)
-        if tint == "notebook_blue" then
+        if tint == "custom" then
+            local hr, hg, hb = parseHexRGB(custom_hex)
+            local dr, dg, db = 255 - hr, 255 - hg, 255 - hb
+            local luma_drop = 0.299 * dr + 0.587 * dg + 0.114 * db
+            local target_drop = 255 * pct
+            local scale
+            if luma_drop < 1 then
+                return makeColor(base, base, base)
+            else
+                -- Start from the 50%-darkness reference scaling, then gently
+                -- keep luminance within ±10% of the neutral rule while preserving hue.
+                scale = (darkness_pct or 25) / 50
+                local raw_drop = luma_drop * scale
+                if raw_drop > target_drop * 1.10 or raw_drop < target_drop * 0.90 then
+                    scale = target_drop / luma_drop
+                end
+            end
+            return makeColor(255 - dr * scale, 255 - dg * scale, 255 - db * scale)
+        elseif tint == "notebook_blue" then
             return makeColor(base * 0.84, base * 0.92, min(255, base * 1.06 + 14))
         elseif tint == "warm_sepia" then
             return makeColor(min(255, base * 1.04 + 6), base * 0.95, base * 0.82)
@@ -288,7 +333,16 @@ function LinesConfig.resolveRoleColor(darkness_pct, tint_name, is_night, use_col
     -- Night mode: screen displays `255 - logical`.
     -- Map darkness 5..85% onto subtle muted gray lines (~20..120 on screen).
     local scr = 14 + pct * 125
-    if tint == "notebook_blue" then
+    if tint == "custom" then
+        local hr, hg, hb = parseHexRGB(custom_hex)
+        local m = math.max(hr, hg, hb)
+        local luma = 0.299 * hr + 0.587 * hg + 0.114 * hb
+        if m < 1 or luma < 1 then
+            return makeColor(255 - scr, 255 - scr, 255 - scr)
+        end
+        local scale = min(255 / m, scr / luma)
+        return makeColor(255 - hr * scale, 255 - hg * scale, 255 - hb * scale)
+    elseif tint == "notebook_blue" then
         return makeColor(255 - scr * 0.78, 255 - scr * 0.94, 255 - scr * 1.18)
     elseif tint == "warm_sepia" then
         return makeColor(255 - scr * 1.12, 255 - scr * 0.96, 255 - scr * 0.76)
@@ -302,23 +356,23 @@ end
 function LinesConfig.resolveLineColor(cfg, is_night, use_color)
     local dark = (is_night and cfg.night_darkness_custom)
         and cfg.night_line_darkness or cfg.line_darkness
-    return LinesConfig.resolveRoleColor(dark, cfg.line_tint, is_night, use_color)
+    return LinesConfig.resolveRoleColor(dark, cfg.line_tint, is_night, use_color, cfg.custom_tint_hex)
 end
 
 --- Resolve role color table `{ rule, margin, band, ruler }` for drawItems().
 function LinesConfig.resolveColors(cfg, is_night, use_color)
     local rule_dark = (is_night and cfg.night_darkness_custom)
         and cfg.night_line_darkness or cfg.line_darkness
-    local rule = LinesConfig.resolveRoleColor(rule_dark, cfg.line_tint, is_night, use_color)
+    local rule = LinesConfig.resolveRoleColor(rule_dark, cfg.line_tint, is_night, use_color, cfg.custom_tint_hex)
     local margin_tint = (cfg.margin_rule_tint == "red") and "red" or cfg.line_tint
     local margin = LinesConfig.resolveRoleColor(
-        cfg.margin_rule_darkness or cfg.line_darkness, margin_tint, is_night, use_color
+        cfg.margin_rule_darkness or cfg.line_darkness, margin_tint, is_night, use_color, cfg.custom_tint_hex
     )
     local band = LinesConfig.resolveRoleColor(
-        cfg.band_darkness or 8, cfg.line_tint, is_night, use_color
+        cfg.band_darkness or 8, cfg.line_tint, is_night, use_color, cfg.custom_tint_hex
     )
     local ruler = LinesConfig.resolveRoleColor(
-        cfg.ruler_darkness or 12, cfg.line_tint, is_night, use_color
+        cfg.ruler_darkness or 12, cfg.line_tint, is_night, use_color, cfg.custom_tint_hex
     )
     return {
         rule = rule,

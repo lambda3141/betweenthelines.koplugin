@@ -13,6 +13,7 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
+local InputDialog = require("ui/widget/inputdialog")
 local LuaSettings = require("luasettings")
 local Notification = require("ui/widget/notification")
 local SpinWidget = require("ui/widget/spinwidget")
@@ -86,6 +87,7 @@ local COLOR_TINT_LABELS = {
     neutral = _("Neutral gray"),
     notebook_blue = _("Notebook blue"),
     warm_sepia = _("Warm sepia"),
+    custom = _("Custom hex"),
 }
 
 local function isColorScreen()
@@ -1148,15 +1150,67 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
-                return self:_markOverride(
-                    T(_("Line color tint: %1"), COLOR_TINT_LABELS[self.cfg.line_tint] or self.cfg.line_tint),
-                    "line_tint"
-                )
+                local label = COLOR_TINT_LABELS[self.cfg.line_tint] or self.cfg.line_tint
+                if self.cfg.line_tint == "custom" then
+                    label = self.cfg.custom_tint_hex
+                end
+                return self:_markOverride(T(_("Line color tint: %1"), label), "line_tint")
             end,
             enabled_func = isColorScreen,
-            sub_item_table = self:_makeRadioItems(
-                "line_tint", LinesConfig.COLOR_TINTS, COLOR_TINT_LABELS
-            ),
+            sub_item_table = (function()
+                local items = self:_makeRadioItems(
+                    "line_tint", LinesConfig.COLOR_TINTS, COLOR_TINT_LABELS
+                )
+                items[#items].separator = true
+                items[#items + 1] = {
+                    text_func = function()
+                        return self:_markOverride(
+                            T(_("Custom hex color: %1"), self.cfg.custom_tint_hex),
+                            "custom_tint_hex"
+                        )
+                    end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        local dlg
+                        dlg = InputDialog:new{
+                            title = _("Custom line color (#RRGGBB)"),
+                            input = self.cfg.custom_tint_hex,
+                            input_hint = "#4A6FA5",
+                            buttons = {
+                                {
+                                    {
+                                        text = _("Cancel"),
+                                        id = "close",
+                                        callback = function()
+                                            UIManager:close(dlg)
+                                        end,
+                                    },
+                                    {
+                                        text = _("Save"),
+                                        is_enter_default = true,
+                                        callback = function()
+                                            local raw = dlg:getInputText() or ""
+                                            local valid = raw:match("^%s*(#%x%x%x%x%x%x)%s*$")
+                                            if not valid then
+                                                Notification:notify(_("Enter a 6-digit hex color like #4A6FA5"))
+                                                return
+                                            end
+                                            UIManager:close(dlg)
+                                            self:setOption("custom_tint_hex", valid:upper(), { no_repaint = true })
+                                            self:setOption("line_tint", "custom", {
+                                                touchmenu_instance = touchmenu_instance,
+                                            })
+                                        end,
+                                    },
+                                },
+                            },
+                        }
+                        UIManager:show(dlg)
+                        dlg:onShowKeyboard()
+                    end,
+                }
+                return items
+            end)(),
         },
     }
 

@@ -222,6 +222,26 @@ do
     local d_after = LinesConfig.resolveColors(f11_cfg, false, false).rule.g8
     checkEq(d_before, d_after, "F11: day color unaffected by night_darkness_custom")
     check(n_custom < n_default, "F11: higher night_line_darkness produces brighter night-mode screen rule (lower logical g8)")
+
+    -- F12: custom hex validation, day/night hue preservation & brightness within ±15% of neutral
+    local bad_hex = LinesConfig.normalize({ custom_tint_hex = "not-a-hex" })
+    checkEq(bad_hex.custom_tint_hex, "#4A6FA5", "F12: invalid hex falls back to default")
+    local lower_hex = LinesConfig.normalize({ custom_tint_hex = " #3b82f6 " })
+    checkEq(lower_hex.custom_tint_hex, "#3B82F6", "F12: valid lowercase hex normalized to uppercase")
+    local cust_cfg = LinesConfig.normalize({ line_tint = "custom", custom_tint_hex = "#4A6FA5", line_darkness = 30 })
+    local neut_cfg = LinesConfig.normalize({ line_tint = "neutral", line_darkness = 30 })
+    local cd = LinesConfig.resolveLineColor(cust_cfg, false, true)
+    local nd = LinesConfig.resolveLineColor(neut_cfg, false, true)
+    check(cd.b > cd.g and cd.g > cd.r, "F12: day custom hex preserves blue hue order (b > g > r)")
+    check(math.abs(cd.g8 - nd.g8) <= nd.g8 * 0.15 + 1, "F12: day custom brightness within ±15% of neutral")
+    local cn = LinesConfig.resolveLineColor(cust_cfg, true, true)
+    local nn = LinesConfig.resolveLineColor(neut_cfg, true, true)
+    local scr_cn_r, scr_cn_g, scr_cn_b = 255 - cn.r, 255 - cn.g, 255 - cn.b
+    local scr_cn_l = 255 - cn.g8
+    local scr_nn_l = 255 - nn.g8
+    check(scr_cn_b > scr_cn_g and scr_cn_g > scr_cn_r, "F12: night custom hex preserves blue hue on screen")
+    check(math.abs(scr_cn_l - scr_nn_l) <= scr_nn_l * 0.15 + 1, "F12: night custom brightness within ±15% of neutral")
+    checkEq(LinesConfig.resolveLineColor(neut_cfg, false, true).g8, nd.g8, "F12: neutral tint unchanged")
 end
 
 -- ============================================================================
@@ -742,6 +762,7 @@ do
     end
     local last_notification = nil
     package.preload["ui/widget/confirmbox"] = function() return { new = function(_, o) return o end } end
+    package.preload["ui/widget/inputdialog"] = function() return { new = function(_, o) o.onShowKeyboard = function() end; return o end } end
     package.preload["ui/widget/notification"] = function()
         return { notify = function(_, msg) last_notification = msg end }
     end

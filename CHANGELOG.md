@@ -18,6 +18,7 @@
 - Add `hybrid` line mode (follow actual text lines while filling blank gaps and trailing page space), `hybrid_max_gap_lines`, and the `Notebook page` preset (F1).
 - Add `double` ruled line style with footer strip clipping for the second row (F5).
 - Add separate Night Mode line darkness controls (`night_darkness_custom`, `night_line_darkness`) (F11).
+- Add custom hex line color (`line_tint = "custom"`, `custom_tint_hex`) with hue-preserving day/night scaling (F12).
 
 ## [0.1.0] - 2026-12-20
 
