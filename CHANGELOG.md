@@ -1,0 +1,11 @@
+# Changelog
+
+## [0.1.0] - 2026-12-20
+
+- Initial release of Between the Lines (`betweenthelines.koplugin`).
+- Uniform grid mode (calibrated automatically to the book's actual body line rhythm) and per-line tracking mode.
+- Solid, dotted and dashed ruled lines with 1 or 2 px thickness, 5-85% darkness and baseline vertical offset (`-16` to `+16` px).
+- Configurable horizontal reach (screen edge inset, text column width or edge to edge) and top/bottom grid margins.
+- Status bar handling (stop above or continue behind), two-page spread column splitting and cover/image-heavy page auto-hide.
+- Night Mode auto-adaptation (hardware and software inversion parity) or auto-disable, plus neutral, notebook blue and warm sepia line tints on color screens.
+- Five presets, per-book overrides and KOReader Dispatcher actions for gestures and profiles.

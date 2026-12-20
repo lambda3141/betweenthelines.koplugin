@@ -1,0 +1,220 @@
+--[[--
+Configuration defaults, presets, validation, and line colors for Between the Lines.
+
+Line colors are returned in logical day-space (0 = black ink, 255 = white page).
+For Night Mode, logical values are computed as `255 - desired_screen_val` so
+both hardware inversion (`Screen.night_mode` with `bb:getInverse() == 0`) and
+software inversion (`bb:getInverse() == 1`) display the exact same subtle lines
+on screen while keeping white text at 100% contrast.
+
+@module lines_config
+--]]
+
+local floor = math.floor
+local min = math.min
+
+local LinesConfig = {}
+
+LinesConfig.LINE_MODES = { "uniform", "per_line" }
+LinesConfig.LINE_STYLES = { "solid", "dotted", "dashed" }
+LinesConfig.LINE_REACHES = { "screen_inset", "text_width", "edge_to_edge" }
+LinesConfig.FOOTER_MODES = { "above_footer", "behind_footer" }
+LinesConfig.TWO_PAGE_MODES = { "split", "continuous" }
+LinesConfig.NIGHT_MODES = { "adapt", "disable" }
+LinesConfig.COLOR_TINTS = { "neutral", "notebook_blue", "warm_sepia" }
+
+LinesConfig.PRESET_ORDER = {
+    "classic_ruled",
+    "text_tracker",
+    "dotted_notebook",
+    "dashed_guide",
+    "bold_lines",
+}
+
+LinesConfig.DEFAULTS = {
+    enabled = true,
+    preset = "classic_ruled",
+
+    -- Ruled lines
+    line_mode = "uniform",          -- "uniform" | "per_line"
+    line_style = "solid",           -- "solid" | "dotted" | "dashed"
+    line_reach = "screen_inset",    -- "screen_inset" | "text_width" | "edge_to_edge"
+    line_inset = 24,                -- scaled px from left/right screen edge ("screen_inset")
+    line_v_inset = 18,              -- scaled px top/bottom margin for uniform grid
+    line_v_offset = 0,              -- scaled px vertical nudge from baseline (-16..16)
+    line_thickness = 1,             -- 1 or 2 px
+    line_darkness = 25,             -- 5..85% darkness
+
+    -- Layout & smart behavior
+    footer_mode = "above_footer",   -- "above_footer" | "behind_footer"
+    two_page_mode = "split",        -- "split" | "continuous"
+    hide_on_images = true,          -- auto-hide lines on covers / image-heavy pages
+    image_hide_threshold = 35,      -- 15..85% drawn image coverage
+
+    -- Display modes
+    night_mode_behavior = "adapt",  -- "adapt" | "disable"
+    line_tint = "neutral",          -- "neutral" | "notebook_blue" | "warm_sepia"
+}
+
+LinesConfig.PRESETS = {
+    classic_ruled = {
+        line_mode = "uniform",
+        line_style = "solid",
+        line_reach = "screen_inset",
+        line_inset = 24,
+        line_thickness = 1,
+        line_darkness = 25,
+        line_tint = "neutral",
+    },
+    text_tracker = {
+        line_mode = "per_line",
+        line_style = "solid",
+        line_reach = "text_width",
+        line_thickness = 1,
+        line_darkness = 25,
+        line_tint = "neutral",
+    },
+    dotted_notebook = {
+        line_mode = "uniform",
+        line_style = "dotted",
+        line_reach = "screen_inset",
+        line_inset = 24,
+        line_thickness = 1,
+        line_darkness = 32,
+        line_tint = "neutral",
+    },
+    dashed_guide = {
+        line_mode = "per_line",
+        line_style = "dashed",
+        line_reach = "text_width",
+        line_thickness = 1,
+        line_darkness = 28,
+        line_tint = "neutral",
+    },
+    bold_lines = {
+        line_mode = "uniform",
+        line_style = "solid",
+        line_reach = "screen_inset",
+        line_inset = 20,
+        line_thickness = 2,
+        line_darkness = 45,
+        line_tint = "neutral",
+    },
+}
+
+local function makeSet(list)
+    local s = {}
+    for i = 1, #list do
+        s[list[i]] = true
+    end
+    return s
+end
+
+local VALID_SETS = {
+    line_mode = makeSet(LinesConfig.LINE_MODES),
+    line_style = makeSet(LinesConfig.LINE_STYLES),
+    line_reach = makeSet(LinesConfig.LINE_REACHES),
+    footer_mode = makeSet(LinesConfig.FOOTER_MODES),
+    two_page_mode = makeSet(LinesConfig.TWO_PAGE_MODES),
+    night_mode_behavior = makeSet(LinesConfig.NIGHT_MODES),
+    line_tint = makeSet(LinesConfig.COLOR_TINTS),
+    preset = makeSet(LinesConfig.PRESET_ORDER),
+}
+VALID_SETS.preset.custom = true
+
+LinesConfig.NUMERIC_BOUNDS = {
+    line_inset = { 0, 140 },
+    line_v_inset = { 0, 120 },
+    line_v_offset = { -16, 16 },
+    line_thickness = { 1, 2 },
+    line_darkness = { 5, 85 },
+    image_hide_threshold = { 15, 85 },
+}
+
+local function clampInt(val, lo, hi, fallback)
+    local n = tonumber(val)
+    if not n or n ~= n then
+        return fallback
+    end
+    n = floor(n + 0.5)
+    if n < lo then return lo end
+    if n > hi then return hi end
+    return n
+end
+
+local function clampByte(v)
+    v = floor(v + 0.5)
+    if v < 0 then return 0 end
+    if v > 255 then return 255 end
+    return v
+end
+
+function LinesConfig.normalize(saved)
+    local cfg = {}
+    local src = type(saved) == "table" and saved or {}
+    for k, default_val in pairs(LinesConfig.DEFAULTS) do
+        local v = src[k]
+        if type(default_val) == "boolean" then
+            if v == nil then
+                cfg[k] = default_val
+            else
+                cfg[k] = v and true or false
+            end
+        elseif VALID_SETS[k] then
+            cfg[k] = VALID_SETS[k][v] and v or default_val
+        elseif LinesConfig.NUMERIC_BOUNDS[k] then
+            local b = LinesConfig.NUMERIC_BOUNDS[k]
+            cfg[k] = clampInt(v, b[1], b[2], default_val)
+        else
+            cfg[k] = v ~= nil and v or default_val
+        end
+    end
+    return cfg
+end
+
+function LinesConfig.applyPreset(cfg, preset_name)
+    local p = LinesConfig.PRESETS[preset_name]
+    if not p then
+        return cfg
+    end
+    for k, v in pairs(p) do
+        cfg[k] = v
+    end
+    cfg.preset = preset_name
+    return cfg
+end
+
+--- Resolve logical ruled-line color `{ r, g, b, g8, is_color }`.
+function LinesConfig.resolveLineColor(cfg, is_night, use_color)
+    local tint = use_color and cfg.line_tint or "neutral"
+    local is_color = (tint ~= "neutral")
+    local pct = cfg.line_darkness / 100
+
+    local function makeColor(r, g, b)
+        r, g, b = clampByte(r), clampByte(g), clampByte(b)
+        local g8 = clampByte(0.299 * r + 0.587 * g + 0.114 * b)
+        return { r = r, g = g, b = b, g8 = g8, is_color = is_color }
+    end
+
+    if not is_night then
+        local base = 255 * (1.0 - pct)
+        if tint == "notebook_blue" then
+            return makeColor(base * 0.84, base * 0.92, min(255, base * 1.06 + 14))
+        elseif tint == "warm_sepia" then
+            return makeColor(min(255, base * 1.04 + 6), base * 0.95, base * 0.82)
+        end
+        return makeColor(base, base, base)
+    end
+
+    -- Night mode: screen displays `255 - logical`.
+    -- Map darkness 5..85% onto subtle muted gray lines (~20..120 on screen).
+    local scr = 14 + pct * 125
+    if tint == "notebook_blue" then
+        return makeColor(255 - scr * 0.78, 255 - scr * 0.94, 255 - scr * 1.18)
+    elseif tint == "warm_sepia" then
+        return makeColor(255 - scr * 1.12, 255 - scr * 0.96, 255 - scr * 0.76)
+    end
+    return makeColor(255 - scr, 255 - scr, 255 - scr)
+end
+
+return LinesConfig

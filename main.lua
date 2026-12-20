@@ -1,0 +1,1065 @@
+--[[--
+Between the Lines plugin for KOReader.
+
+Draws dynamic horizontal ruled lines behind reflowable CREngine documents
+(EPUB, FB2, MOBI, TXT, etc.), adapting automatically to font size, line
+spacing, page margins, two-page spreads, status bar height, image-heavy pages,
+and Night Mode.
+
+@module betweenthelines
+--]]
+
+local DataStorage = require("datastorage")
+local Device = require("device")
+local Dispatcher = require("dispatcher")
+local LuaSettings = require("luasettings")
+local Notification = require("ui/widget/notification")
+local SpinWidget = require("ui/widget/spinwidget")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local _ = require("gettext")
+local T = require("ffi/util").template
+
+local Screen = Device.screen
+
+local LinesConfig = require("lines_config")
+local LinesLayout = require("lines_layout")
+local LinesRenderer = require("lines_renderer")
+
+local DOC_SETTING_ENABLED = "betweenthelines_enabled"
+local MAX_LINE_CACHE_PAGES = 48
+
+local PRESET_LABELS = {
+    classic_ruled = _("Classic ruled"),
+    text_tracker = _("Follow text lines"),
+    dotted_notebook = _("Dotted notebook"),
+    dashed_guide = _("Dashed guide"),
+    bold_lines = _("Bold ruled"),
+}
+
+local LINE_MODE_LABELS = {
+    uniform = _("Uniform grid (matches font & spacing)"),
+    per_line = _("Follow actual text lines"),
+}
+
+local LINE_STYLE_LABELS = {
+    solid = _("Solid"),
+    dotted = _("Dotted"),
+    dashed = _("Dashed"),
+}
+
+local LINE_REACH_LABELS = {
+    screen_inset = _("Inset from screen edges"),
+    text_width = _("Match text column width"),
+    edge_to_edge = _("Edge to edge"),
+}
+
+local FOOTER_MODE_LABELS = {
+    above_footer = _("Stop above status bar"),
+    behind_footer = _("Continue behind status bar"),
+}
+
+local TWO_PAGE_LABELS = {
+    split = _("Separate columns per page"),
+    continuous = _("Continuous across screen"),
+}
+
+local NIGHT_MODE_LABELS = {
+    adapt = _("Adapt automatically"),
+    disable = _("Disable in Night Mode"),
+}
+
+local COLOR_TINT_LABELS = {
+    neutral = _("Neutral gray"),
+    notebook_blue = _("Notebook blue"),
+    warm_sepia = _("Warm sepia"),
+}
+
+local function isColorScreen()
+    return Screen ~= nil
+        and Screen.isColorEnabled ~= nil
+        and Screen:isColorEnabled() == true
+end
+
+local function isNightModeActive()
+    if Screen and Screen.night_mode then
+        return true
+    end
+    if G_reader_settings and G_reader_settings:isTrue("night_mode") then
+        return true
+    end
+    return false
+end
+
+local function getScreenScale()
+    if Screen and Screen.scaleBySize then
+        local ok, v = pcall(Screen.scaleBySize, Screen, 100)
+        if ok and type(v) == "number" and v > 0 then
+            return v / 100
+        end
+    end
+    return 1.0
+end
+
+local function isDragSelectionActive(ui)
+    local hl = ui and ui.highlight
+    if not hl then
+        return false
+    end
+    if hl.hold_pos or hl.selected_text or hl.highlight_dialog then
+        return true
+    end
+    return false
+end
+
+local BetweenTheLines = WidgetContainer:extend{
+    name = "betweenthelines",
+    is_doc_only = true,
+    settings_file = DataStorage:getSettingsDir() .. "/betweenthelines.lua",
+}
+
+function BetweenTheLines:isCreDocument()
+    return self.ui ~= nil
+        and self.ui.rolling ~= nil
+        and self.ui.document ~= nil
+        and self.ui.document.provider == "crengine"
+end
+
+function BetweenTheLines:isEffectivelyEnabled()
+    if self.book_enabled_override ~= nil then
+        return self.book_enabled_override
+    end
+    return self.cfg and self.cfg.enabled == true
+end
+
+function BetweenTheLines:init()
+    self.book_enabled_override = nil
+    self._line_cache = {}
+    self._line_cache_order = {}
+    self._rhythm_cache = nil
+    self._rhythm_layout_key = nil
+    self._last_lines = nil
+    self._last_color = nil
+    self._last_scale = 1.0
+    self._paint_depth = 0
+    self._composited_in_nested = false
+    self._in_view_paint = false
+
+    self:loadSettings()
+    self:onDispatcherRegisterActions()
+
+    if self.ui and self.ui.menu then
+        self.ui.menu:registerToMainMenu(self)
+    end
+
+    if self:isCreDocument() and self.view then
+        self:_installPaintHooks()
+    end
+end
+
+function BetweenTheLines:loadSettings()
+    self.settings = LuaSettings:open(self.settings_file)
+    local saved = self.settings:readSetting("config")
+    self.cfg = LinesConfig.normalize(saved)
+end
+
+function BetweenTheLines:saveSettings()
+    if not self.settings or not self.cfg then
+        return
+    end
+    self.settings:saveSetting("config", self.cfg)
+    self.settings:flush()
+end
+
+function BetweenTheLines:onReadSettings(config)
+    if config then
+        local override = config:readSetting(DOC_SETTING_ENABLED)
+        if override == true or override == false then
+            self.book_enabled_override = override
+        else
+            self.book_enabled_override = nil
+        end
+    end
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:onSaveSettings()
+    if self.ui and self.ui.doc_settings then
+        if self.book_enabled_override == nil then
+            self.ui.doc_settings:delSetting(DOC_SETTING_ENABLED)
+        else
+            self.ui.doc_settings:saveSetting(DOC_SETTING_ENABLED, self.book_enabled_override)
+        end
+    end
+end
+
+function BetweenTheLines:invalidateCaches()
+    self._line_cache = {}
+    self._line_cache_order = {}
+    self._rhythm_cache = nil
+    self._rhythm_layout_key = nil
+    self._last_lines = nil
+    self._last_color = nil
+end
+
+function BetweenTheLines:requestRepaint(refresh_type)
+    if self.view and self.view.dialog then
+        UIManager:setDirty(self.view.dialog, refresh_type or "ui")
+    end
+end
+
+function BetweenTheLines:_installPaintHooks()
+    if not self.view then
+        return
+    end
+    local plugin = self
+
+    if type(self.view.paintTo) == "function" and not self._orig_view_paintTo then
+        local orig_paintTo = self.view.paintTo
+        self._orig_view_paintTo = orig_paintTo
+        self.view.paintTo = function(view_self, bb, x, y)
+            plugin._paint_depth = plugin._paint_depth + 1
+            local depth = plugin._paint_depth
+            if depth == 1 then
+                plugin._composited_in_nested = false
+                plugin._in_view_paint = true
+            end
+
+            local ok, err = pcall(orig_paintTo, view_self, bb, x, y)
+
+            if ok and not plugin._composited_in_nested then
+                local cok, cerr = pcall(plugin._compositeFullPage, plugin, view_self, bb)
+                if not cok then
+                    logger.warn("BetweenTheLines: composite error:", cerr)
+                end
+                if depth > 1 then
+                    plugin._composited_in_nested = true
+                end
+            end
+
+            plugin._paint_depth = plugin._paint_depth - 1
+            if plugin._paint_depth <= 0 then
+                plugin._paint_depth = 0
+                plugin._in_view_paint = false
+                plugin._composited_in_nested = false
+            end
+
+            if not ok then
+                error(err)
+            end
+        end
+    end
+
+    -- If lines continue behind the status bar, keep any intersecting lines
+    -- visible on standalone footer clock/battery repaints.
+    local footer = self.view.footer
+    if footer and type(footer.paintTo) == "function" and not self._orig_footer_paintTo then
+        local orig_footer_paintTo = footer.paintTo
+        self._orig_footer_paintTo = orig_footer_paintTo
+        footer.paintTo = function(footer_self, bb, x, y)
+            orig_footer_paintTo(footer_self, bb, x, y)
+            if not plugin._in_view_paint then
+                local cok, cerr = pcall(plugin._compositeFooterStrip, plugin, footer_self, bb)
+                if not cok then
+                    logger.warn("BetweenTheLines: footer composite error:", cerr)
+                end
+            end
+        end
+    end
+end
+
+function BetweenTheLines:_removePaintHooks()
+    if self.view and self._orig_view_paintTo then
+        self.view.paintTo = self._orig_view_paintTo
+        self._orig_view_paintTo = nil
+    end
+    if self.view and self.view.footer and self._orig_footer_paintTo then
+        self.view.footer.paintTo = self._orig_footer_paintTo
+        self._orig_footer_paintTo = nil
+    end
+end
+
+function BetweenTheLines:onCloseDocument()
+    self:_removePaintHooks()
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:onFontSizeUpdate()
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:onSetLineSpace()
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:onSetPageMargins()
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:onToggleNightMode()
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:onSetNightMode()
+    self:invalidateCaches()
+end
+
+function BetweenTheLines:_readPageMetrics(view, bb)
+    local doc = self.ui and self.ui.document
+    if not doc then
+        return nil
+    end
+
+    local w = bb:getWidth()
+    local h = bb:getHeight()
+    local scale = getScreenScale()
+
+    local margins = { left = 0, top = 0, right = 0, bottom = 0 }
+    if doc.getPageMargins then
+        local ok, m = pcall(doc.getPageMargins, doc)
+        if ok and type(m) == "table" then
+            margins.left = m.left or 0
+            margins.top = m.top or 0
+            margins.right = m.right or 0
+            margins.bottom = m.bottom or 0
+        end
+    end
+
+    local header_h = 0
+    if doc.getHeaderHeight then
+        local ok, hh = pcall(doc.getHeaderHeight, doc)
+        if ok and type(hh) == "number" and hh > 0 then
+            header_h = hh
+        end
+    end
+
+    local footer_visible = view.footer_visible == true
+    local footer_h = 0
+    if footer_visible and view.footer and view.footer.getHeight then
+        local ok, fh = pcall(view.footer.getHeight, view.footer)
+        if ok and type(fh) == "number" and fh > 0 then
+            footer_h = fh
+        end
+    end
+
+    local visible_pages = 1
+    if doc.getVisiblePageCount then
+        local ok, vpc = pcall(doc.getVisiblePageCount, doc)
+        if ok and type(vpc) == "number" and vpc >= 2 then
+            visible_pages = 2
+        end
+    end
+
+    local font_size_px = nil
+    if doc.getFontSize then
+        local ok, fs = pcall(doc.getFontSize, doc)
+        if ok and type(fs) == "number" and fs > 0 then
+            font_size_px = fs
+        end
+    end
+
+    local line_spacing_pct = 100
+    if doc.configurable and type(doc.configurable.line_spacing) == "number" then
+        line_spacing_pct = doc.configurable.line_spacing
+    end
+
+    local img_coverage = 0
+    if doc.getDrawnImagesStatistics then
+        local ok, _cnt, cov = pcall(doc.getDrawnImagesStatistics, doc)
+        if ok and type(cov) == "number" then
+            img_coverage = cov
+        end
+    elseif type(view.img_coverage) == "number" then
+        img_coverage = view.img_coverage
+    end
+
+    return {
+        w = w,
+        h = h,
+        scale = scale,
+        margins = margins,
+        header_h = header_h,
+        footer_visible = footer_visible,
+        footer_h = footer_h,
+        visible_pages = visible_pages,
+        font_size_px = font_size_px,
+        line_spacing_pct = line_spacing_pct,
+        img_coverage = img_coverage,
+    }
+end
+
+function BetweenTheLines:_computeLayoutKey(metrics)
+    local doc = self.ui and self.ui.document
+    local render_hash = ""
+    if doc and doc.getDocumentRenderingHash then
+        local ok, h = pcall(doc.getDocumentRenderingHash, doc)
+        if ok and h then render_hash = tostring(h) end
+    end
+    local partial_cnt = 0
+    if doc and doc.getPartialRerenderingsCount then
+        local ok, c = pcall(doc.getPartialRerenderingsCount, doc)
+        if ok and type(c) == "number" then partial_cnt = c end
+    end
+    local m = metrics.margins
+    return table.concat({
+        render_hash, partial_cnt,
+        metrics.w, metrics.h, metrics.visible_pages,
+        m.left, m.top, m.right, m.bottom,
+        metrics.font_size_px or 0, metrics.line_spacing_pct,
+    }, "|")
+end
+
+function BetweenTheLines:_getClusteredLines(view, metrics, cols, layout_key)
+    local doc = self.ui and self.ui.document
+    local raw_doc = doc and doc._document
+    if not raw_doc
+        or not raw_doc.getTextFromPositions
+        or not raw_doc.getWordBoxesFromPositions
+        or not raw_doc.clearSelection
+    then
+        return nil
+    end
+
+    if self._rhythm_layout_key ~= layout_key then
+        self._rhythm_layout_key = layout_key
+        self._rhythm_cache = nil
+        self._line_cache = {}
+        self._line_cache_order = {}
+    end
+
+    local is_scroll = (view.view_mode == "scroll")
+    local page_key
+    if is_scroll then
+        local pos = doc.getCurrentPos and doc:getCurrentPos() or 0
+        page_key = "pos:" .. tostring(pos)
+    else
+        local page = doc.getCurrentPage and doc:getCurrentPage() or 0
+        page_key = "p:" .. tostring(page)
+    end
+
+    local cached = self._line_cache[page_key]
+    if cached ~= nil then
+        return cached
+    end
+
+    if isDragSelectionActive(self.ui) or view.currently_scrolling then
+        return nil
+    end
+
+    local all_boxes = {}
+    for c = 1, #cols do
+        local col = cols[c]
+        local ok, text_range = pcall(
+            raw_doc.getTextFromPositions, raw_doc, col.x0, metrics.header_h, col.x1 - 1, metrics.h - 1, false, false
+        )
+        pcall(raw_doc.clearSelection, raw_doc)
+
+        if ok and type(text_range) == "table" and text_range.pos0 and text_range.pos1 then
+            local ok_b, word_boxes = pcall(
+                raw_doc.getWordBoxesFromPositions, raw_doc, text_range.pos0, text_range.pos1, true
+            )
+            if ok_b and type(word_boxes) == "table" then
+                for i = 1, #word_boxes do
+                    all_boxes[#all_boxes + 1] = word_boxes[i]
+                end
+            end
+        end
+    end
+
+    local clustered = LinesLayout.clusterLinesByColumn(all_boxes, cols)
+
+    if #self._line_cache_order >= MAX_LINE_CACHE_PAGES then
+        local evict = table.remove(self._line_cache_order, 1)
+        if evict then
+            self._line_cache[evict] = nil
+        end
+    end
+    self._line_cache[page_key] = clustered
+    self._line_cache_order[#self._line_cache_order + 1] = page_key
+
+    return clustered
+end
+
+function BetweenTheLines:_compositeFullPage(view, bb)
+    self._last_lines = nil
+    self._last_color = nil
+
+    if not self:isEffectivelyEnabled() or not self:isCreDocument() or not bb then
+        return
+    end
+
+    local is_night = isNightModeActive()
+    if is_night and self.cfg.night_mode_behavior == "disable" then
+        return
+    end
+
+    local metrics = self:_readPageMetrics(view, bb)
+    if not metrics or metrics.w < 32 or metrics.h < 32 then
+        return
+    end
+
+    if self.cfg.hide_on_images then
+        local thresh = (self.cfg.image_hide_threshold or 35) / 100
+        if metrics.img_coverage >= thresh then
+            return
+        end
+    end
+
+    local cols = LinesLayout.computeColumns({
+        screen_w = metrics.w,
+        screen_h = metrics.h,
+        margins = metrics.margins,
+        header_h = metrics.header_h,
+        footer_h = metrics.footer_h,
+        footer_visible = metrics.footer_visible,
+        visible_pages = metrics.visible_pages,
+        cfg = self.cfg,
+        scale = metrics.scale,
+    })
+    if #cols == 0 then
+        return
+    end
+
+    local layout_key = self:_computeLayoutKey(metrics)
+    if self._rhythm_layout_key ~= layout_key then
+        self._rhythm_layout_key = layout_key
+        self._rhythm_cache = nil
+        self._line_cache = {}
+        self._line_cache_order = {}
+    end
+
+    local clustered = nil
+    if self.cfg.line_mode == "per_line" or not self._rhythm_cache then
+        clustered = self:_getClusteredLines(view, metrics, cols, layout_key)
+    end
+
+    local lines, updated_rhythm = LinesLayout.computeRuledLines({
+        cols = cols,
+        cfg = self.cfg,
+        scale = metrics.scale,
+        font_size_px = metrics.font_size_px,
+        line_spacing_pct = metrics.line_spacing_pct,
+        clustered_by_col = clustered,
+        cached_rhythm = self._rhythm_cache,
+    })
+    if updated_rhythm then
+        self._rhythm_cache = updated_rhythm
+    end
+
+    if #lines == 0 then
+        return
+    end
+
+    local use_color = isColorScreen() and bb:isRGB()
+    local color = LinesConfig.resolveLineColor(self.cfg, is_night, use_color)
+
+    self._last_lines = lines
+    self._last_color = color
+    self._last_scale = metrics.scale
+
+    LinesRenderer.drawRuledLines(bb, lines, self.cfg, color, metrics.scale)
+
+    if color.is_color
+        and view.dialog
+        and Device and Device.hasKaleidoWfm and Device:hasKaleidoWfm()
+    then
+        view.dialog.dithered = true
+    end
+end
+
+function BetweenTheLines:_compositeFooterStrip(footer, bb)
+    if not self:isEffectivelyEnabled() or not self:isCreDocument() or not bb then
+        return
+    end
+    if self.cfg.footer_mode ~= "behind_footer" then
+        return
+    end
+    if not self._last_lines or not self._last_color then
+        return
+    end
+    local fh = footer.getHeight and footer:getHeight() or 0
+    if fh <= 0 then
+        return
+    end
+    local y0 = math.max(0, bb:getHeight() - fh - 2)
+    local strip_lines = {}
+    for i = 1, #self._last_lines do
+        local seg = self._last_lines[i]
+        if seg.y + 2 >= y0 then
+            strip_lines[#strip_lines + 1] = seg
+        end
+    end
+    if #strip_lines > 0 then
+        LinesRenderer.drawRuledLines(bb, strip_lines, self.cfg, self._last_color, self._last_scale)
+    end
+end
+
+-- ============================================================================
+-- Dispatcher actions (Gestures / QuickMenu / Profiles)
+-- ============================================================================
+
+function BetweenTheLines:onDispatcherRegisterActions()
+    Dispatcher:registerAction("betweenthelines_toggle", {
+        category = "none",
+        event = "BetweenTheLinesToggle",
+        title = _("Between the Lines: toggle on/off"),
+        reader = true,
+    })
+    Dispatcher:registerAction("betweenthelines_cycle_preset", {
+        category = "none",
+        event = "BetweenTheLinesCyclePreset",
+        title = _("Between the Lines: cycle preset"),
+        reader = true,
+    })
+    Dispatcher:registerAction("betweenthelines_cycle_line_style", {
+        category = "none",
+        event = "BetweenTheLinesCycleLineStyle",
+        title = _("Between the Lines: cycle line style"),
+        reader = true,
+    })
+    Dispatcher:registerAction("betweenthelines_cycle_line_mode", {
+        category = "none",
+        event = "BetweenTheLinesCycleLineMode",
+        title = _("Between the Lines: cycle line mode"),
+        reader = true,
+    })
+end
+
+function BetweenTheLines:onBetweenTheLinesToggle()
+    if not self:isCreDocument() then
+        return true
+    end
+    if self.book_enabled_override ~= nil then
+        self.book_enabled_override = not self.book_enabled_override
+    else
+        self.cfg.enabled = not self.cfg.enabled
+        self:saveSettings()
+    end
+    self:requestRepaint("partial")
+    Notification:notify(self:isEffectivelyEnabled()
+        and _("Between the Lines: enabled")
+        or _("Between the Lines: disabled"))
+    return true
+end
+
+local function nextInList(list, cur)
+    for i = 1, #list do
+        if list[i] == cur then
+            return list[(i % #list) + 1]
+        end
+    end
+    return list[1]
+end
+
+function BetweenTheLines:onBetweenTheLinesCyclePreset()
+    if not self:isCreDocument() then
+        return true
+    end
+    local nxt = nextInList(LinesConfig.PRESET_ORDER, self.cfg.preset)
+    LinesConfig.applyPreset(self.cfg, nxt)
+    self:saveSettings()
+    self:requestRepaint("partial")
+    Notification:notify(T(_("Between the Lines preset: %1"), PRESET_LABELS[nxt] or nxt))
+    return true
+end
+
+function BetweenTheLines:onBetweenTheLinesCycleLineStyle()
+    if not self:isCreDocument() then
+        return true
+    end
+    local nxt = nextInList(LinesConfig.LINE_STYLES, self.cfg.line_style)
+    self.cfg.line_style = nxt
+    self.cfg.preset = "custom"
+    self:saveSettings()
+    self:requestRepaint("partial")
+    Notification:notify(T(_("Between the Lines style: %1"), LINE_STYLE_LABELS[nxt] or nxt))
+    return true
+end
+
+function BetweenTheLines:onBetweenTheLinesCycleLineMode()
+    if not self:isCreDocument() then
+        return true
+    end
+    local nxt = nextInList(LinesConfig.LINE_MODES, self.cfg.line_mode)
+    self.cfg.line_mode = nxt
+    self.cfg.preset = "custom"
+    self:saveSettings()
+    self:requestRepaint("partial")
+    Notification:notify(T(_("Between the Lines mode: %1"), LINE_MODE_LABELS[nxt] or nxt))
+    return true
+end
+
+-- ============================================================================
+-- Menu UI
+-- ============================================================================
+
+function BetweenTheLines:_openSpinSetting(opts)
+    local plugin = self
+    local bounds = LinesConfig.NUMERIC_BOUNDS[opts.key]
+    local widget = SpinWidget:new{
+        title_text = opts.title,
+        info_text = opts.info,
+        value = self.cfg[opts.key],
+        value_min = bounds[1],
+        value_max = bounds[2],
+        value_step = opts.step or 1,
+        value_hold_step = opts.hold_step or 5,
+        unit = opts.unit or "",
+        default_value = LinesConfig.DEFAULTS[opts.key],
+        callback = function(spin)
+            plugin.cfg[opts.key] = spin.value
+            if opts.marks_custom ~= false then
+                plugin.cfg.preset = "custom"
+            end
+            plugin:saveSettings()
+            plugin:requestRepaint("ui")
+            if opts.touchmenu_instance then
+                opts.touchmenu_instance:updateItems()
+            end
+        end,
+    }
+    UIManager:show(widget)
+end
+
+function BetweenTheLines:_makeRadioItems(key, order, labels, opts)
+    opts = opts or {}
+    local items = {}
+    for _idx, val in ipairs(order) do
+        items[#items + 1] = {
+            text = labels[val] or val,
+            radio = true,
+            checked_func = function()
+                return self.cfg[key] == val
+            end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self.cfg[key] = val
+                if opts.marks_custom ~= false then
+                    self.cfg.preset = "custom"
+                end
+                self:saveSettings()
+                self:requestRepaint("ui")
+                if touchmenu_instance then
+                    touchmenu_instance:updateItems()
+                end
+            end,
+        }
+    end
+    return items
+end
+
+function BetweenTheLines:addToMainMenu(menu_items)
+    local is_cre = function()
+        return self:isCreDocument()
+    end
+
+    local preset_items = {}
+    for _idx, pkey in ipairs(LinesConfig.PRESET_ORDER) do
+        preset_items[#preset_items + 1] = {
+            text = PRESET_LABELS[pkey] or pkey,
+            radio = true,
+            checked_func = function()
+                return self.cfg.preset == pkey
+            end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                LinesConfig.applyPreset(self.cfg, pkey)
+                self:saveSettings()
+                self:requestRepaint("ui")
+                if touchmenu_instance then
+                    touchmenu_instance:updateItems()
+                end
+            end,
+        }
+    end
+
+    local per_book_menu = {
+        {
+            text = _("Follow global setting"),
+            radio = true,
+            checked_func = function() return self.book_enabled_override == nil end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self.book_enabled_override = nil
+                self:requestRepaint("ui")
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+        },
+        {
+            text = _("Always on for this book"),
+            radio = true,
+            checked_func = function() return self.book_enabled_override == true end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self.book_enabled_override = true
+                self:requestRepaint("ui")
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+        },
+        {
+            text = _("Always off for this book"),
+            radio = true,
+            checked_func = function() return self.book_enabled_override == false end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self.book_enabled_override = false
+                self:requestRepaint("ui")
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+        },
+    }
+
+    local position_menu = {
+        {
+            text_func = function()
+                return T(_("Horizontal reach: %1"), LINE_REACH_LABELS[self.cfg.line_reach] or self.cfg.line_reach)
+            end,
+            sub_item_table = self:_makeRadioItems(
+                "line_reach", LinesConfig.LINE_REACHES, LINE_REACH_LABELS
+            ),
+        },
+        {
+            text_func = function()
+                return T(_("Screen edge inset: %1 px"), self.cfg.line_inset)
+            end,
+            enabled_func = function() return self.cfg.line_reach == "screen_inset" end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:_openSpinSetting({
+                    key = "line_inset",
+                    title = _("Horizontal edge inset"),
+                    info = _("How far the lines stop from the left and right edges of the screen."),
+                    step = 2,
+                    hold_step = 10,
+                    unit = "px",
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                return T(_("Top/bottom grid margin: %1 px"), self.cfg.line_v_inset)
+            end,
+            enabled_func = function() return self.cfg.line_mode == "uniform" end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:_openSpinSetting({
+                    key = "line_v_inset",
+                    title = _("Top/bottom grid margin"),
+                    info = _("Vertical clearance at the top and bottom of the page in uniform grid mode."),
+                    step = 2,
+                    hold_step = 10,
+                    unit = "px",
+                    marks_custom = false,
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                local v = self.cfg.line_v_offset
+                return T(_("Baseline offset: %1 px"), v > 0 and ("+" .. v) or tostring(v))
+            end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:_openSpinSetting({
+                    key = "line_v_offset",
+                    title = _("Line baseline offset"),
+                    info = _("Vertical nudge in pixels so lines sit cleanly under descenders."),
+                    step = 1,
+                    hold_step = 3,
+                    unit = "px",
+                    marks_custom = false,
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+    }
+
+    local behavior_menu = {
+        {
+            text_func = function()
+                return T(_("Status bar (footer): %1"), FOOTER_MODE_LABELS[self.cfg.footer_mode] or self.cfg.footer_mode)
+            end,
+            sub_item_table = self:_makeRadioItems(
+                "footer_mode", LinesConfig.FOOTER_MODES, FOOTER_MODE_LABELS, { marks_custom = false }
+            ),
+        },
+        {
+            text_func = function()
+                return T(_("Two-page mode: %1"), TWO_PAGE_LABELS[self.cfg.two_page_mode] or self.cfg.two_page_mode)
+            end,
+            sub_item_table = self:_makeRadioItems(
+                "two_page_mode", LinesConfig.TWO_PAGE_MODES, TWO_PAGE_LABELS, { marks_custom = false }
+            ),
+        },
+        {
+            text = _("Hide on covers & image pages"),
+            checked_func = function() return self.cfg.hide_on_images end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self.cfg.hide_on_images = not self.cfg.hide_on_images
+                self:saveSettings()
+                self:requestRepaint("ui")
+                if touchmenu_instance then touchmenu_instance:updateItems() end
+            end,
+        },
+        {
+            text_func = function()
+                return T(_("Image coverage threshold: %1%"), self.cfg.image_hide_threshold)
+            end,
+            enabled_func = function() return self.cfg.hide_on_images end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:_openSpinSetting({
+                    key = "image_hide_threshold",
+                    title = _("Image page hide threshold"),
+                    info = _("Hide lines when images cover at least this percentage of the page."),
+                    step = 5,
+                    hold_step = 15,
+                    unit = "%",
+                    marks_custom = false,
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                return T(_("Night Mode: %1"), NIGHT_MODE_LABELS[self.cfg.night_mode_behavior] or self.cfg.night_mode_behavior)
+            end,
+            sub_item_table = self:_makeRadioItems(
+                "night_mode_behavior", LinesConfig.NIGHT_MODES, NIGHT_MODE_LABELS, { marks_custom = false }
+            ),
+        },
+        {
+            text_func = function()
+                return T(_("Line color tint: %1"), COLOR_TINT_LABELS[self.cfg.line_tint] or self.cfg.line_tint)
+            end,
+            enabled_func = isColorScreen,
+            sub_item_table = self:_makeRadioItems(
+                "line_tint", LinesConfig.COLOR_TINTS, COLOR_TINT_LABELS
+            ),
+        },
+    }
+
+    menu_items.between_the_lines = {
+        text = _("Between the lines"),
+        sorting_hint = "typeset",
+        enabled_func = is_cre,
+        sub_item_table = {
+            {
+                text_func = function()
+                    if self.book_enabled_override == true then
+                        return _("Enable (forced on for this book)")
+                    elseif self.book_enabled_override == false then
+                        return _("Enable (forced off for this book)")
+                    end
+                    return _("Enable")
+                end,
+                checked_func = function()
+                    return self:isEffectivelyEnabled()
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    if self.book_enabled_override ~= nil then
+                        self.book_enabled_override = not self.book_enabled_override
+                    else
+                        self.cfg.enabled = not self.cfg.enabled
+                        self:saveSettings()
+                    end
+                    self:requestRepaint("ui")
+                    if touchmenu_instance then
+                        touchmenu_instance:updateItems()
+                    end
+                end,
+            },
+            {
+                text_func = function()
+                    local state = _("Global")
+                    if self.book_enabled_override == true then
+                        state = _("On")
+                    elseif self.book_enabled_override == false then
+                        state = _("Off")
+                    end
+                    return T(_("This book override: %1"), state)
+                end,
+                separator = true,
+                sub_item_table = per_book_menu,
+            },
+            {
+                text_func = function()
+                    local label = PRESET_LABELS[self.cfg.preset] or _("Custom")
+                    return T(_("Preset: %1"), label)
+                end,
+                separator = true,
+                sub_item_table = preset_items,
+            },
+            {
+                text_func = function()
+                    return T(_("Line mode: %1"), LINE_MODE_LABELS[self.cfg.line_mode] or self.cfg.line_mode)
+                end,
+                sub_item_table = self:_makeRadioItems(
+                    "line_mode", LinesConfig.LINE_MODES, LINE_MODE_LABELS
+                ),
+            },
+            {
+                text_func = function()
+                    return T(_("Line style: %1"), LINE_STYLE_LABELS[self.cfg.line_style] or self.cfg.line_style)
+                end,
+                sub_item_table = self:_makeRadioItems(
+                    "line_style", LinesConfig.LINE_STYLES, LINE_STYLE_LABELS
+                ),
+            },
+            {
+                text_func = function()
+                    return T(_("Line thickness: %1 px"), self.cfg.line_thickness)
+                end,
+                sub_item_table = self:_makeRadioItems(
+                    "line_thickness", { 1, 2 }, { [1] = _("1 px (hairline)"), [2] = _("2 px") }
+                ),
+            },
+            {
+                text_func = function()
+                    return T(_("Line darkness: %1%"), self.cfg.line_darkness)
+                end,
+                separator = true,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    self:_openSpinSetting({
+                        key = "line_darkness",
+                        title = _("Ruled line darkness"),
+                        step = 5,
+                        hold_step = 15,
+                        unit = "%",
+                        touchmenu_instance = touchmenu_instance,
+                    })
+                end,
+            },
+            {
+                text = _("Position & inset"),
+                sub_item_table = position_menu,
+            },
+            {
+                text = _("Display & behavior"),
+                separator = true,
+                sub_item_table = behavior_menu,
+            },
+            {
+                text = _("Reset to defaults"),
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    self.cfg = LinesConfig.normalize(nil)
+                    self:saveSettings()
+                    self:invalidateCaches()
+                    self:requestRepaint("ui")
+                    if touchmenu_instance then
+                        touchmenu_instance:updateItems()
+                    end
+                end,
+            },
+        },
+    }
+end
+
+return BetweenTheLines

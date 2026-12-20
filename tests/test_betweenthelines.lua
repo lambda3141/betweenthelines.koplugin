@@ -1,0 +1,579 @@
+--[[--
+Comprehensive LuaJIT unit test suite and benchmark for Between the Lines.
+
+Run:
+  luajit betweenthelines.koplugin/tests/test_betweenthelines.lua
+--]]
+
+local ffi = require("ffi")
+
+local script_path = arg and arg[0] or "betweenthelines.koplugin/tests/test_betweenthelines.lua"
+local plugin_dir = script_path:gsub("\\", "/"):gsub("/tests/[^/]+$", "")
+package.path = plugin_dir .. "/?.lua;" .. package.path
+
+local TYPE_BB8 = 2
+local TYPE_BB8A = 3
+local TYPE_BBRGB24 = 5
+local TYPE_BBRGB32 = 6
+
+local function makeColor8(a)
+    return {
+        a = a,
+        getColor8 = function(self) return self end,
+        getR = function(self) return self.a end,
+        getG = function(self) return self.a end,
+        getB = function(self) return self.a end,
+        getAlpha = function() return 255 end,
+    }
+end
+
+local function makeColor8A(a, alpha)
+    return {
+        a = a,
+        alpha = alpha or 255,
+        getColor8 = function(self) return makeColor8(self.a) end,
+        getAlpha = function(self) return self.alpha end,
+    }
+end
+
+local function makeColorRGB(r, g, b, alpha)
+    return {
+        r = r, g = g, b = b, alpha = alpha or 255,
+        getR = function(self) return self.r end,
+        getG = function(self) return self.g end,
+        getB = function(self) return self.b end,
+        getAlpha = function(self) return self.alpha end,
+        getColor8 = function(self)
+            return makeColor8(math.floor((77 * self.r + 150 * self.g + 29 * self.b + 128) / 256))
+        end,
+    }
+end
+
+local MockBB = {}
+MockBB.__index = MockBB
+
+local function newMockBB(lw, lh, bbtype, rot, inv)
+    rot = rot or 0
+    inv = inv or 0
+    local pw, ph = lw, lh
+    if rot == 1 or rot == 3 then
+        pw, ph = lh, lw
+    end
+    local bpp = 1
+    if bbtype == TYPE_BB8A then bpp = 2
+    elseif bbtype == TYPE_BBRGB24 then bpp = 3
+    elseif bbtype == TYPE_BBRGB32 then bpp = 4
+    end
+    local stride = pw * bpp
+    local data = ffi.new("uint8_t[?]", stride * ph)
+    local fill_val = (inv == 1) and 0 or 255
+    ffi.fill(data, stride * ph, fill_val)
+    if bbtype == TYPE_BBRGB32 or bbtype == TYPE_BB8A then
+        for i = 0, pw * ph - 1 do
+            data[i * bpp + (bpp - 1)] = 255
+        end
+    end
+    return setmetatable({
+        w = pw, h = ph, stride = stride, bpp = bpp, data = data,
+        _type = bbtype, _rot = rot, _inv = inv,
+    }, MockBB)
+end
+
+function MockBB:getType() return self._type end
+function MockBB:getRotation() return self._rot end
+function MockBB:getInverse() return self._inv end
+function MockBB:isRGB() return self._type == TYPE_BBRGB24 or self._type == TYPE_BBRGB32 end
+function MockBB:getWidth() return (self._rot == 1 or self._rot == 3) and self.h or self.w end
+function MockBB:getHeight() return (self._rot == 1 or self._rot == 3) and self.w or self.h end
+
+function MockBB:_phys(x, y)
+    if self._rot == 0 then return x, y
+    elseif self._rot == 1 then return self.w - y - 1, x
+    elseif self._rot == 2 then return self.w - x - 1, self.h - y - 1
+    else return y, self.h - x - 1
+    end
+end
+
+function MockBB:getPixel(x, y)
+    local px, py = self:_phys(x, y)
+    local idx = py * self.stride + px * self.bpp
+    local function maybeInv(v) return self._inv == 1 and (255 - v) or v end
+    if self._type == TYPE_BB8 then
+        return makeColor8(maybeInv(self.data[idx]))
+    elseif self._type == TYPE_BB8A then
+        return makeColor8A(maybeInv(self.data[idx]), self.data[idx + 1])
+    else
+        return makeColorRGB(
+            maybeInv(self.data[idx]),
+            maybeInv(self.data[idx + 1]),
+            maybeInv(self.data[idx + 2]),
+            self._type == TYPE_BBRGB32 and self.data[idx + 3] or 255
+        )
+    end
+end
+
+function MockBB:setPixel(x, y, c)
+    local px, py = self:_phys(x, y)
+    local idx = py * self.stride + px * self.bpp
+    local function maybeInv(v) return self._inv == 1 and (255 - v) or v end
+    if self._type == TYPE_BB8 then
+        self.data[idx] = maybeInv(c:getColor8().a)
+    elseif self._type == TYPE_BB8A then
+        self.data[idx] = maybeInv(c:getColor8().a)
+        self.data[idx + 1] = c:getAlpha()
+    else
+        self.data[idx] = maybeInv(c:getR())
+        self.data[idx + 1] = maybeInv(c:getG())
+        self.data[idx + 2] = maybeInv(c:getB())
+    end
+end
+
+function MockBB:getDisplayedGray(x, y, is_hw_night)
+    local px, py = self:_phys(x, y)
+    local idx = py * self.stride + px * self.bpp
+    local raw = self.data[idx]
+    if is_hw_night and self._inv == 0 then
+        return 255 - raw
+    end
+    return raw
+end
+
+package.preload["ffi/blitbuffer"] = function()
+    return {
+        TYPE_BB8 = TYPE_BB8,
+        TYPE_BB8A = TYPE_BB8A,
+        TYPE_BBRGB24 = TYPE_BBRGB24,
+        TYPE_BBRGB32 = TYPE_BBRGB32,
+        Color8 = makeColor8,
+        Color8A = makeColor8A,
+        ColorRGB24 = makeColorRGB,
+        ColorRGB32 = makeColorRGB,
+    }
+end
+
+local passed, failed = 0, 0
+local function check(cond, msg)
+    if cond then passed = passed + 1
+    else failed = failed + 1; io.stderr:write("FAIL: " .. tostring(msg) .. "\n") end
+end
+local function checkEq(a, b, msg)
+    if a == b then passed = passed + 1
+    else failed = failed + 1; io.stderr:write(string.format("FAIL: %s (got %s, expected %s)\n", tostring(msg), tostring(a), tostring(b))) end
+end
+local function checkNear(a, b, tol, msg)
+    if math.abs(a - b) <= tol then passed = passed + 1
+    else failed = failed + 1; io.stderr:write(string.format("FAIL: %s (got %s, expected %s +/- %s)\n", tostring(msg), tostring(a), tostring(b), tostring(tol))) end
+end
+
+-- ============================================================================
+-- 1. LinesConfig tests
+-- ============================================================================
+
+local LinesConfig = require("lines_config")
+
+do
+    local cfg = LinesConfig.normalize(nil)
+    checkEq(cfg.enabled, true, "default enabled")
+    checkEq(cfg.line_mode, "uniform", "default line_mode")
+    checkEq(cfg.line_style, "solid", "default line_style")
+    checkEq(cfg.line_reach, "screen_inset", "default line_reach")
+    checkEq(cfg.footer_mode, "above_footer", "default footer_mode")
+    checkEq(cfg.night_mode_behavior, "adapt", "default night_mode_behavior")
+
+    -- Old saved keys from v0.1 are safely ignored, invalid values clamped/defaulted
+    local messy = LinesConfig.normalize({
+        backdrop_shade = 20,
+        shadow_enabled = true,
+        line_mode = "bogus",
+        line_inset = 9999,
+        line_v_offset = -999,
+        line_darkness = 1,
+        enabled = false,
+    })
+    checkEq(messy.enabled, false, "boolean false preserved")
+    checkEq(messy.line_mode, "uniform", "invalid enum fallback")
+    checkEq(messy.line_inset, 140, "upper clamp line_inset")
+    checkEq(messy.line_v_offset, -16, "lower clamp line_v_offset")
+    checkEq(messy.line_darkness, 5, "lower clamp line_darkness")
+    checkEq(messy.backdrop_shade, nil, "removed backdrop keys not carried over")
+
+    LinesConfig.applyPreset(messy, "dotted_notebook")
+    checkEq(messy.line_style, "dotted", "preset sets line_style")
+
+    local day_c = LinesConfig.resolveLineColor(cfg, false, false)
+    checkNear(day_c.g8, 191, 2, "day 25% darkness -> ~191 gray")
+    checkEq(day_c.is_color, false, "neutral tint is not color")
+
+    local night_c = LinesConfig.resolveLineColor(cfg, true, false)
+    local scr_line = 255 - night_c.g8
+    check(scr_line >= 35 and scr_line <= 55, "night 25% darkness -> subtle gray on black screen")
+
+    cfg.line_tint = "notebook_blue"
+    local blue_c = LinesConfig.resolveLineColor(cfg, false, true)
+    checkEq(blue_c.is_color, true, "notebook_blue sets is_color")
+    check(blue_c.b > blue_c.r, "notebook_blue is bluer than red")
+end
+
+-- ============================================================================
+-- 2. LinesLayout tests
+-- ============================================================================
+
+local LinesLayout = require("lines_layout")
+
+do
+    local cfg = LinesConfig.normalize(nil)
+    local cols = LinesLayout.computeColumns({
+        screen_w = 1000, screen_h = 1400,
+        margins = { left = 70, right = 70, top = 60, bottom = 60 },
+        header_h = 0, footer_h = 44, footer_visible = true,
+        visible_pages = 1, cfg = cfg, scale = 1.0,
+    })
+    checkEq(#cols, 1, "single page returns 1 column")
+    checkEq(cols[1].x0, 0, "column spans full width")
+    checkEq(cols[1].x1, 1000, "column ends at screen_w")
+    check(cols[1].y1 < 1400 - 44, "above_footer stops cleanly above footer")
+
+    cfg.footer_mode = "behind_footer"
+    local cols_beh = LinesLayout.computeColumns({
+        screen_w = 1000, screen_h = 1400,
+        margins = { left = 70, right = 70, top = 60, bottom = 60 },
+        header_h = 0, footer_h = 44, footer_visible = true,
+        visible_pages = 1, cfg = cfg, scale = 1.0,
+    })
+    checkEq(cols_beh[1].y1, 1400, "behind_footer spans full screen height")
+    cfg.footer_mode = "above_footer"
+
+    -- Two-page split
+    local cols2 = LinesLayout.computeColumns({
+        screen_w = 1600, screen_h = 1000,
+        margins = { left = 50, right = 50, top = 40, bottom = 40 },
+        header_h = 0, footer_h = 0, footer_visible = false,
+        visible_pages = 2, cfg = cfg, scale = 1.0,
+    })
+    checkEq(#cols2, 2, "two-page split returns 2 columns")
+    checkEq(cols2[1].x1, 800, "left column ends at mid_x")
+    checkEq(cols2[2].x0, 800, "right column starts at mid_x")
+
+    -- Line clustering & rhythm calibration
+    local raw_boxes = {
+        { x0 = 70, y0 = 90, x1 = 420, y1 = 128 },
+        { x0 = 70, y0 = 180, x1 = 930, y1 = 206 },
+        { x0 = 70, y0 = 216, x1 = 300, y1 = 242 },
+        { x0 = 304, y0 = 217, x1 = 930, y1 = 242 }, -- inline span on same line
+        { x0 = 70, y0 = 252, x1 = 930, y1 = 278 },
+        { x0 = 70, y0 = 288, x1 = 600, y1 = 315 },
+    }
+    local clustered = LinesLayout.clusterLinesByColumn(raw_boxes, cols)
+    checkEq(#clustered[1], 5, "inline spans merged into 5 unique lines")
+
+    local step_y, anchor_y = LinesLayout.measureLineRhythm(clustered[1], 34)
+    checkNear(step_y, 36.3, 0.5, "modal line step accurate")
+    checkNear(anchor_y, 206 - 26 * 0.20, 0.2, "anchor_y at estimated baseline above box bottom")
+
+    -- Reach options
+    cfg.line_mode = "per_line"
+    cfg.line_reach = "screen_inset"
+    cfg.line_inset = 30
+    local l_inset = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = clustered })
+    checkEq(#l_inset, 5, "per_line emits 5 lines")
+    checkEq(l_inset[1].x0, 30, "screen_inset x0")
+    checkEq(l_inset[1].x1, 969, "screen_inset x1")
+
+    cfg.line_reach = "text_width"
+    local l_text = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = clustered })
+    checkEq(l_text[1].x0, 70, "text_width matches left margin")
+    checkEq(l_text[1].x1, 930, "text_width matches right margin")
+
+    cfg.line_reach = "edge_to_edge"
+    local l_edge = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = clustered })
+    checkEq(l_edge[1].x0, 0, "edge_to_edge x0=0")
+    checkEq(l_edge[1].x1, 999, "edge_to_edge x1=screen_w-1")
+
+    -- Uniform grid fills page and aligns to measured body rhythm
+    cfg.line_mode = "uniform"
+    cfg.line_v_offset = 2
+    local l_uni, rhythm = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        font_size_px = 30, line_spacing_pct = 100,
+        clustered_by_col = clustered,
+    })
+    check(#l_uni > 30, "uniform grid fills page")
+    check(rhythm ~= nil, "uniform returns rhythm")
+    local expected_y = math.floor(anchor_y + 2 + 0.5)
+    local aligned = false
+    for i = 1, #l_uni do
+        if l_uni[i].y == expected_y then aligned = true end
+    end
+    check(aligned, "uniform grid aligns dead-on to anchor_y + v_offset")
+end
+
+-- ============================================================================
+-- 3. LinesRenderer tests (all buffer types, rotations, HW vs SW Night Mode)
+-- ============================================================================
+
+local LinesRenderer = require("lines_renderer")
+
+do
+    local W, H = 200, 260
+    local cfg = LinesConfig.normalize(nil)
+    local cols = LinesLayout.computeColumns({
+        screen_w = W, screen_h = H,
+        margins = { left = 30, right = 30, top = 30, bottom = 30 },
+        header_h = 0, footer_h = 0, footer_visible = false,
+        visible_pages = 1, cfg = cfg, scale = 1.0,
+    })
+    local lines = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0, font_size_px = 18, line_spacing_pct = 100,
+    })
+    local day_c = LinesConfig.resolveLineColor(cfg, false, false)
+    local test_ly = lines[3].y
+    local test_lx = math.floor((lines[3].x0 + lines[3].x1) / 2)
+    local expected_aa = math.floor((128 * day_c.g8 + 127) / 255)
+
+    for _, btype in ipairs({ TYPE_BB8, TYPE_BBRGB24, TYPE_BBRGB32, TYPE_BB8A }) do
+        for rot = 0, 3 do
+            local bb = newMockBB(W, H, btype, rot, 0)
+            bb:setPixel(test_lx, test_ly, makeColor8(0))
+            bb:setPixel(test_lx + 1, test_ly, makeColor8(128))
+            LinesRenderer.drawRuledLines(bb, lines, cfg, day_c, 1.0)
+            checkEq(bb:getPixel(2, 2):getColor8().a, 255, string.format("btype=%d rot=%d screen edge stays pure white", btype, rot))
+            checkEq(bb:getPixel(test_lx, test_ly):getColor8().a, 0, string.format("btype=%d rot=%d black ink untouched", btype, rot))
+            checkEq(bb:getPixel(test_lx + 1, test_ly):getColor8().a, expected_aa, string.format("btype=%d rot=%d AA blend exact", btype, rot))
+            checkEq(bb:getPixel(test_lx + 2, test_ly):getColor8().a, day_c.g8, string.format("btype=%d rot=%d line pixel exact", btype, rot))
+        end
+    end
+
+    -- HW-invert vs SW-invert Night Mode match bit-for-bit
+    local night_c = LinesConfig.resolveLineColor(cfg, true, false)
+    local hw_bb = newMockBB(W, H, TYPE_BB8, 0, 0)
+    local sw_bb = newMockBB(W, H, TYPE_BB8, 0, 1)
+    hw_bb:setPixel(test_lx, test_ly, makeColor8(0))
+    sw_bb:setPixel(test_lx, test_ly, makeColor8(0))
+    hw_bb:setPixel(test_lx + 1, test_ly, makeColor8(128))
+    sw_bb:setPixel(test_lx + 1, test_ly, makeColor8(128))
+
+    LinesRenderer.drawRuledLines(hw_bb, lines, cfg, night_c, 1.0)
+    LinesRenderer.drawRuledLines(sw_bb, lines, cfg, night_c, 1.0)
+
+    for _, pt in ipairs({ { 2, 2 }, { test_lx, test_ly }, { test_lx + 1, test_ly }, { test_lx + 2, test_ly } }) do
+        checkEq(
+            hw_bb:getDisplayedGray(pt[1], pt[2], true),
+            sw_bb:getDisplayedGray(pt[1], pt[2], false),
+            string.format("HW vs SW night match at (%d,%d)", pt[1], pt[2])
+        )
+    end
+    checkEq(sw_bb:getDisplayedGray(2, 2, false), 0, "night mode outer edge stays pure black")
+    checkEq(sw_bb:getDisplayedGray(test_lx, test_ly, false), 255, "night mode text stays pure white")
+
+    -- Dotted & dashed styles
+    for _, style in ipairs({ "dotted", "dashed" }) do
+        cfg.line_style = style
+        local bb = newMockBB(W, H, TYPE_BB8, 0, 0)
+        LinesRenderer.drawRuledLines(bb, { lines[3] }, cfg, day_c, 1.0)
+        local painted, blank = 0, 0
+        for x = lines[3].x0, lines[3].x1 do
+            if bb:getPixel(x, test_ly).a < 255 then painted = painted + 1 else blank = blank + 1 end
+        end
+        check(painted > 5 and blank > 5, style .. " line alternates painted and blank pixels")
+    end
+end
+
+-- ============================================================================
+-- 4. main.lua lifecycle & hooks tests
+-- ============================================================================
+
+do
+    local mock_night = false
+    local registered_actions = {}
+    local saved_settings = {}
+    local clear_selection_calls = 0
+
+    package.preload["datastorage"] = function() return { getSettingsDir = function() return "/tmp" end } end
+    package.preload["device"] = function()
+        return {
+            screen = {
+                night_mode = false,
+                isColorEnabled = function() return true end,
+                scaleBySize = function(_, v) return v end,
+            },
+            hasKaleidoWfm = function() return true end,
+        }
+    end
+    package.preload["dispatcher"] = function()
+        return { registerAction = function(_, name, def) registered_actions[name] = def end }
+    end
+    package.preload["luasettings"] = function()
+        return {
+            open = function()
+                return {
+                    readSetting = function(_, k) return saved_settings[k] end,
+                    saveSetting = function(_, k, v) saved_settings[k] = v end,
+                    flush = function() end,
+                }
+            end,
+        }
+    end
+    package.preload["ui/widget/notification"] = function() return { notify = function() end } end
+    package.preload["ui/widget/spinwidget"] = function() return { new = function(_, o) return o end } end
+    package.preload["ui/uimanager"] = function() return { setDirty = function() end, show = function() end } end
+    package.preload["ui/widget/container/widgetcontainer"] = function()
+        local WC = {}
+        function WC:extend(o) o = o or {}; setmetatable(o, { __index = self }); return o end
+        function WC:new(o) o = o or {}; setmetatable(o, { __index = self }); if o.init then o:init() end; return o end
+        return WC
+    end
+    package.preload["logger"] = function() return { dbg = function() end, warn = function() end, err = function() end } end
+    package.preload["gettext"] = function() return function(s) return s end end
+    package.preload["ffi/util"] = function() return { template = function(s, a) return tostring(s):gsub("%%1", tostring(a)) end } end
+    G_reader_settings = { isTrue = function(_, k) return k == "night_mode" and mock_night or false end }
+
+    local BetweenTheLines = require("main")
+    local mock_img_cov = 0.0
+    local mock_nested = false
+    local mock_footer = {
+        getHeight = function() return 30 end,
+        paintTo = function(_, bb)
+            for y = bb:getHeight() - 30, bb:getHeight() - 1 do
+                for x = 0, bb:getWidth() - 1 do
+                    bb:setPixel(x, y, makeColor8(255))
+                end
+            end
+        end,
+    }
+    local mock_view = {
+        footer_visible = true,
+        footer = mock_footer,
+        dialog = { dithered = false },
+        view_mode = "page",
+        currently_scrolling = false,
+    }
+    mock_view.paintTo = function(self, bb, x, y)
+        if mock_nested then
+            mock_nested = false
+            self:paintTo(bb, x, y)
+            return
+        end
+        self.footer:paintTo(bb, x, y)
+    end
+    local mock_raw_doc = {
+        getTextFromPositions = function() return { pos0 = "p0", pos1 = "p1", text = "hello" } end,
+        getWordBoxesFromPositions = function()
+            return {
+                { x0 = 40, y0 = 60, x1 = 160, y1 = 76 },
+                { x0 = 40, y0 = 84, x1 = 160, y1 = 100 },
+                { x0 = 40, y0 = 108, x1 = 160, y1 = 124 },
+            }
+        end,
+        clearSelection = function() clear_selection_calls = clear_selection_calls + 1 end,
+    }
+    local mock_doc = {
+        provider = "crengine",
+        _document = mock_raw_doc,
+        configurable = { line_spacing = 100 },
+        getPageMargins = function() return { left = 40, right = 40, top = 40, bottom = 40 } end,
+        getHeaderHeight = function() return 0 end,
+        getVisiblePageCount = function() return 1 end,
+        getFontSize = function() return 20 end,
+        getCurrentPage = function() return 1 end,
+        getCurrentPos = function() return 0 end,
+        getDocumentRenderingHash = function() return "h1" end,
+        getPartialRerenderingsCount = function() return 0 end,
+        getDrawnImagesStatistics = function() return mock_img_cov > 0 and 1 or 0, mock_img_cov end,
+    }
+    local mock_ui = {
+        rolling = {},
+        document = mock_doc,
+        highlight = {},
+        menu = { registerToMainMenu = function() end },
+        doc_settings = {
+            _t = {},
+            readSetting = function(self, k) return self._t[k] end,
+            saveSetting = function(self, k, v) self._t[k] = v end,
+            delSetting = function(self, k) self._t[k] = nil end,
+        },
+    }
+
+    local plugin = BetweenTheLines:new{ ui = mock_ui, view = mock_view }
+    check(registered_actions["betweenthelines_toggle"] ~= nil, "registers toggle action")
+
+    local menu_items = {}
+    plugin:addToMainMenu(menu_items)
+    check(menu_items.between_the_lines ~= nil, "menu_items.between_the_lines populated")
+
+    -- Paint page: screen edges remain 255 pure white, ruled lines drawn once
+    local bb = newMockBB(200, 260, TYPE_BB8, 0, 0)
+    mock_nested = true
+    mock_view:paintTo(bb, 0, 0)
+    checkEq(bb:getPixel(2, 2).a, 255, "outer screen edge remains pure white (no gray border)")
+    local expected_line = LinesConfig.resolveLineColor(plugin.cfg, false, false).g8
+    local expected_y0 = math.floor(76 - 16 * 0.20 + 0.5)
+    checkEq(bb:getPixel(100, expected_y0).a, expected_line, "nested paintTo draws ruled line exactly once")
+
+    -- Auto-hide on cover/image pages
+    mock_img_cov = 0.65
+    local img_bb = newMockBB(200, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(img_bb, 0, 0)
+    checkEq(img_bb:getPixel(100, expected_y0).a, 255, "hide_on_images suppresses lines on image-heavy page")
+    mock_img_cov = 0.0
+
+    -- Drag selection safety
+    local prev_clear = clear_selection_calls
+    mock_ui.highlight.hold_pos = { x = 50, y = 50 }
+    plugin:invalidateCaches()
+    plugin.cfg.line_mode = "per_line"
+    mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    checkEq(clear_selection_calls, prev_clear, "never calls clearSelection during active drag")
+    mock_ui.highlight.hold_pos = nil
+
+    -- Night mode disable option
+    mock_night = true
+    plugin.cfg.night_mode_behavior = "disable"
+    local nm_bb = newMockBB(200, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(nm_bb, 0, 0)
+    checkEq(nm_bb:getPixel(100, expected_y0).a, 255, "night_mode_behavior=disable turns off lines in Night Mode")
+    mock_night = false
+
+    -- Toggle + per-book override + teardown
+    plugin:onBetweenTheLinesToggle()
+    checkEq(plugin:isEffectivelyEnabled(), false, "toggle disables plugin")
+    plugin:onBetweenTheLinesToggle()
+    checkEq(plugin:isEffectivelyEnabled(), true, "toggle re-enables plugin")
+    plugin.book_enabled_override = false
+    plugin:onSaveSettings()
+    checkEq(mock_ui.doc_settings._t["betweenthelines_enabled"], false, "per-book override saved")
+    plugin:onCloseDocument()
+    checkEq(plugin._orig_view_paintTo, nil, "onCloseDocument unhooks view.paintTo")
+    checkEq(plugin._orig_footer_paintTo, nil, "onCloseDocument unhooks footer.paintTo")
+end
+
+-- ============================================================================
+-- 5. Benchmark at Kindle resolution (1072 x 1448)
+-- ============================================================================
+
+do
+    local W, H = 1072, 1448
+    local cfg = LinesConfig.normalize(nil)
+    local cols = LinesLayout.computeColumns({
+        screen_w = W, screen_h = H,
+        margins = { left = 55, right = 55, top = 50, bottom = 50 },
+        header_h = 0, footer_h = 40, footer_visible = true,
+        visible_pages = 1, cfg = cfg, scale = 1.88,
+    })
+    local lines = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.88, font_size_px = 36, line_spacing_pct = 110,
+    })
+    local c = LinesConfig.resolveLineColor(cfg, false, false)
+    local bb = newMockBB(W, H, TYPE_BB8, 0, 0)
+    local N = 100
+    local t0 = os.clock()
+    for _ = 1, N do
+        LinesRenderer.drawRuledLines(bb, lines, cfg, c, 1.88)
+    end
+    local t1 = os.clock()
+    local ms = ((t1 - t0) / N) * 1000
+    io.write(string.format("\nBenchmark (1072x1448 BB8, %d ruled lines): %.3f ms / page\n", #lines, ms))
+    check(ms < 10, "per-page draw under 10ms")
+end
+
+io.write(string.format("Results: %d passed, %d failed\n", passed, failed))
+if failed > 0 then os.exit(1) end

@@ -1,0 +1,76 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  package-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LuaJIT and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit zip
+
+      - name: Syntax check plugin Lua files
+        run: |
+          luajit -e 'for _, f in ipairs({"_meta.lua","lines_config.lua","lines_layout.lua","lines_renderer.lua","main.lua"}) do assert(loadfile(f)); print("OK: " .. f) end'
+
+      - name: Run LuaJIT unit tests
+        run: |
+          luajit tests/test_betweenthelines.lua
+
+      - name: Package betweenthelines.koplugin.zip
+        run: |
+          rm -rf build betweenthelines.koplugin.zip
+          mkdir -p build/betweenthelines.koplugin
+          cp _meta.lua main.lua lines_config.lua lines_layout.lua lines_renderer.lua README.md LICENSE build/betweenthelines.koplugin/
+          (cd build && zip -r ../betweenthelines.koplugin.zip betweenthelines.koplugin)
+          unzip -l betweenthelines.koplugin.zip
+
+      - name: Extract release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'EOF'
+          import os, pathlib, re
+
+          tag = os.environ["TAG_NAME"]
+          version = tag.lstrip("v")
+          changelog = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+          pattern = rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+          match = re.search(pattern, changelog, flags=re.MULTILINE | re.DOTALL)
+          notes = match.group(1).strip() if match else f"Release {tag}."
+          pathlib.Path("release_notes.md").write_text(notes + "\n", encoding="utf-8")
+          print(notes)
+          EOF
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: betweenthelines.koplugin.zip
+          body_path: release_notes.md
+          generate_release_notes: false
+
+      - name: Upload artifact on manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: betweenthelines.koplugin
+          path: betweenthelines.koplugin.zip
