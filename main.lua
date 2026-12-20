@@ -161,15 +161,66 @@ end
 function BetweenTheLines:loadSettings()
     self.settings = LuaSettings:open(self.settings_file)
     local saved = self.settings:readSetting("config")
-    self.cfg = LinesConfig.normalize(saved)
+    self.global_cfg = LinesConfig.normalize(saved)
+    self:_rebuildEffectiveConfig()
+end
+
+function BetweenTheLines:_rebuildEffectiveConfig()
+    self.cfg = LinesConfig.normalize(self.global_cfg)
 end
 
 function BetweenTheLines:saveSettings()
-    if not self.settings or not self.cfg then
+    if not self.settings or not self.global_cfg then
         return
     end
-    self.settings:saveSetting("config", self.cfg)
+    self.settings:saveSetting("config", self.global_cfg)
     self.settings:flush()
+end
+
+function BetweenTheLines:setOption(key, value, opts)
+    opts = opts or {}
+    self.global_cfg[key] = value
+    if LinesConfig.PRESET_KEY_SET[key] and not opts.from_preset then
+        self.global_cfg.preset = "custom"
+    end
+    self:_rebuildEffectiveConfig()
+    self:saveSettings()
+    if LinesConfig.LAYOUT_KEYS[key] then
+        self:invalidateCaches()
+    end
+    if not opts.no_repaint then
+        self:requestRepaint(opts.refresh_type or "ui")
+    end
+    if opts.touchmenu_instance then
+        opts.touchmenu_instance:updateItems()
+    end
+end
+
+function BetweenTheLines:applyPreset(preset_name, opts)
+    opts = opts or {}
+    local p = LinesConfig.PRESETS[preset_name]
+    if not p then
+        return
+    end
+    local layout_changed = false
+    for k, v in pairs(p) do
+        self.global_cfg[k] = v
+        if LinesConfig.LAYOUT_KEYS[k] then
+            layout_changed = true
+        end
+    end
+    self.global_cfg.preset = preset_name
+    self:_rebuildEffectiveConfig()
+    self:saveSettings()
+    if layout_changed then
+        self:invalidateCaches()
+    end
+    if not opts.no_repaint then
+        self:requestRepaint(opts.refresh_type or "ui")
+    end
+    if opts.touchmenu_instance then
+        opts.touchmenu_instance:updateItems()
+    end
 end
 
 function BetweenTheLines:onReadSettings(config)
@@ -632,11 +683,10 @@ function BetweenTheLines:onBetweenTheLinesToggle()
     end
     if self.book_enabled_override ~= nil then
         self.book_enabled_override = not self.book_enabled_override
+        self:requestRepaint("partial")
     else
-        self.cfg.enabled = not self.cfg.enabled
-        self:saveSettings()
+        self:setOption("enabled", not self.cfg.enabled, { refresh_type = "partial" })
     end
-    self:requestRepaint("partial")
     Notification:notify(self:isEffectivelyEnabled()
         and _("Between the Lines: enabled")
         or _("Between the Lines: disabled"))
@@ -657,9 +707,7 @@ function BetweenTheLines:onBetweenTheLinesCyclePreset()
         return true
     end
     local nxt = nextInList(LinesConfig.PRESET_ORDER, self.cfg.preset)
-    LinesConfig.applyPreset(self.cfg, nxt)
-    self:saveSettings()
-    self:requestRepaint("partial")
+    self:applyPreset(nxt, { refresh_type = "partial" })
     Notification:notify(T(_("Between the Lines preset: %1"), PRESET_LABELS[nxt] or nxt))
     return true
 end
@@ -669,10 +717,7 @@ function BetweenTheLines:onBetweenTheLinesCycleLineStyle()
         return true
     end
     local nxt = nextInList(LinesConfig.LINE_STYLES, self.cfg.line_style)
-    self.cfg.line_style = nxt
-    self.cfg.preset = "custom"
-    self:saveSettings()
-    self:requestRepaint("partial")
+    self:setOption("line_style", nxt, { refresh_type = "partial" })
     Notification:notify(T(_("Between the Lines style: %1"), LINE_STYLE_LABELS[nxt] or nxt))
     return true
 end
@@ -682,10 +727,7 @@ function BetweenTheLines:onBetweenTheLinesCycleLineMode()
         return true
     end
     local nxt = nextInList(LinesConfig.LINE_MODES, self.cfg.line_mode)
-    self.cfg.line_mode = nxt
-    self.cfg.preset = "custom"
-    self:saveSettings()
-    self:requestRepaint("partial")
+    self:setOption("line_mode", nxt, { refresh_type = "partial" })
     Notification:notify(T(_("Between the Lines mode: %1"), LINE_MODE_LABELS[nxt] or nxt))
     return true
 end
@@ -708,22 +750,15 @@ function BetweenTheLines:_openSpinSetting(opts)
         unit = opts.unit or "",
         default_value = LinesConfig.DEFAULTS[opts.key],
         callback = function(spin)
-            plugin.cfg[opts.key] = spin.value
-            if opts.marks_custom ~= false then
-                plugin.cfg.preset = "custom"
-            end
-            plugin:saveSettings()
-            plugin:requestRepaint("ui")
-            if opts.touchmenu_instance then
-                opts.touchmenu_instance:updateItems()
-            end
+            plugin:setOption(opts.key, spin.value, {
+                touchmenu_instance = opts.touchmenu_instance,
+            })
         end,
     }
     UIManager:show(widget)
 end
 
-function BetweenTheLines:_makeRadioItems(key, order, labels, opts)
-    opts = opts or {}
+function BetweenTheLines:_makeRadioItems(key, order, labels)
     local items = {}
     for _idx, val in ipairs(order) do
         items[#items + 1] = {
@@ -734,15 +769,7 @@ function BetweenTheLines:_makeRadioItems(key, order, labels, opts)
             end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                self.cfg[key] = val
-                if opts.marks_custom ~= false then
-                    self.cfg.preset = "custom"
-                end
-                self:saveSettings()
-                self:requestRepaint("ui")
-                if touchmenu_instance then
-                    touchmenu_instance:updateItems()
-                end
+                self:setOption(key, val, { touchmenu_instance = touchmenu_instance })
             end,
         }
     end
@@ -764,12 +791,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
             end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                LinesConfig.applyPreset(self.cfg, pkey)
-                self:saveSettings()
-                self:requestRepaint("ui")
-                if touchmenu_instance then
-                    touchmenu_instance:updateItems()
-                end
+                self:applyPreset(pkey, { touchmenu_instance = touchmenu_instance })
             end,
         }
     end
@@ -883,7 +905,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 return T(_("Status bar (footer): %1"), FOOTER_MODE_LABELS[self.cfg.footer_mode] or self.cfg.footer_mode)
             end,
             sub_item_table = self:_makeRadioItems(
-                "footer_mode", LinesConfig.FOOTER_MODES, FOOTER_MODE_LABELS, { marks_custom = false }
+                "footer_mode", LinesConfig.FOOTER_MODES, FOOTER_MODE_LABELS
             ),
         },
         {
@@ -891,7 +913,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 return T(_("Two-page mode: %1"), TWO_PAGE_LABELS[self.cfg.two_page_mode] or self.cfg.two_page_mode)
             end,
             sub_item_table = self:_makeRadioItems(
-                "two_page_mode", LinesConfig.TWO_PAGE_MODES, TWO_PAGE_LABELS, { marks_custom = false }
+                "two_page_mode", LinesConfig.TWO_PAGE_MODES, TWO_PAGE_LABELS
             ),
         },
         {
@@ -899,10 +921,9 @@ function BetweenTheLines:addToMainMenu(menu_items)
             checked_func = function() return self.cfg.hide_on_images end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                self.cfg.hide_on_images = not self.cfg.hide_on_images
-                self:saveSettings()
-                self:requestRepaint("ui")
-                if touchmenu_instance then touchmenu_instance:updateItems() end
+                self:setOption("hide_on_images", not self.cfg.hide_on_images, {
+                    touchmenu_instance = touchmenu_instance,
+                })
             end,
         },
         {
@@ -929,7 +950,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 return T(_("Night Mode: %1"), NIGHT_MODE_LABELS[self.cfg.night_mode_behavior] or self.cfg.night_mode_behavior)
             end,
             sub_item_table = self:_makeRadioItems(
-                "night_mode_behavior", LinesConfig.NIGHT_MODES, NIGHT_MODE_LABELS, { marks_custom = false }
+                "night_mode_behavior", LinesConfig.NIGHT_MODES, NIGHT_MODE_LABELS
             ),
         },
         {
@@ -964,13 +985,14 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 callback = function(touchmenu_instance)
                     if self.book_enabled_override ~= nil then
                         self.book_enabled_override = not self.book_enabled_override
+                        self:requestRepaint("ui")
+                        if touchmenu_instance then
+                            touchmenu_instance:updateItems()
+                        end
                     else
-                        self.cfg.enabled = not self.cfg.enabled
-                        self:saveSettings()
-                    end
-                    self:requestRepaint("ui")
-                    if touchmenu_instance then
-                        touchmenu_instance:updateItems()
+                        self:setOption("enabled", not self.cfg.enabled, {
+                            touchmenu_instance = touchmenu_instance,
+                        })
                     end
                 end,
             },
@@ -1049,7 +1071,8 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 text = _("Reset to defaults"),
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    self.cfg = LinesConfig.normalize(nil)
+                    self.global_cfg = LinesConfig.normalize(nil)
+                    self:_rebuildEffectiveConfig()
                     self:saveSettings()
                     self:invalidateCaches()
                     self:requestRepaint("ui")

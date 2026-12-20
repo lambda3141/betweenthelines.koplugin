@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Add GitHub Actions test workflow (`luajit` syntax check, `luacheck`, unit tests), `.luacheckrc`, release version/changelog validation, and cross-platform preview font lookup.
+- Centralize option updates through `BetweenTheLines:setOption` with explicit `PRESET_KEYS` and `LAYOUT_KEYS`.
 
 ## [0.1.0] - 2026-12-20
 

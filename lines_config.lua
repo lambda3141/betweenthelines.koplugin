@@ -56,6 +56,27 @@ LinesConfig.DEFAULTS = {
     line_tint = "neutral",          -- "neutral" | "notebook_blue" | "warm_sepia"
 }
 
+LinesConfig.PRESET_KEYS = {
+    "line_mode",
+    "line_style",
+    "line_reach",
+    "line_inset",
+    "line_thickness",
+    "line_darkness",
+    "line_tint",
+}
+
+LinesConfig.PRESET_KEY_SET = {}
+for i = 1, #LinesConfig.PRESET_KEYS do
+    LinesConfig.PRESET_KEY_SET[LinesConfig.PRESET_KEYS[i]] = true
+end
+
+LinesConfig.LAYOUT_KEYS = {
+    two_page_mode = true,
+    footer_mode = true,
+    line_mode = true,
+}
+
 LinesConfig.PRESETS = {
     classic_ruled = {
         line_mode = "uniform",

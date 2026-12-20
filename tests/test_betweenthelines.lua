@@ -533,6 +533,19 @@ do
     checkEq(nm_bb:getPixel(100, expected_y0).a, 255, "night_mode_behavior=disable turns off lines in Night Mode")
     mock_night = false
 
+    -- setOption cache invalidation & preset tracking (Section 2.1)
+    plugin:applyPreset("dotted_notebook")
+    checkEq(plugin.cfg.preset, "dotted_notebook", "applyPreset keeps preset name")
+    checkEq(plugin.cfg.line_style, "dotted", "applyPreset updates line_style")
+    plugin._line_cache["p:1"] = { {} }
+    plugin:setOption("line_darkness", 40)
+    checkEq(plugin.cfg.preset, "custom", "changing preset key switches preset to custom")
+    check(plugin._line_cache["p:1"] ~= nil, "changing line_darkness does not clear line cache")
+    plugin:setOption("footer_mode", "behind_footer")
+    checkEq(plugin._line_cache["p:1"], nil, "changing LAYOUT_KEYS key clears line cache")
+    plugin:applyPreset("classic_ruled")
+    checkEq(plugin.cfg.preset, "classic_ruled", "applying preset does not switch preset to custom")
+
     -- Toggle + per-book override + teardown
     plugin:onBetweenTheLinesToggle()
     checkEq(plugin:isEffectivelyEnabled(), false, "toggle disables plugin")
