@@ -592,11 +592,26 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
 
+    local current_pos = 0
+    if self.ui and self.ui.document and self.ui.document.getCurrentPos then
+        local ok_p, p = pcall(self.ui.document.getCurrentPos, self.ui.document)
+        if ok_p and type(p) == "number" then
+            current_pos = p
+        end
+    end
+
     local fallback_step = math.max(12, (metrics.font_size_px or (24 * metrics.scale)) * (metrics.line_spacing_pct / 100) * 1.18)
     if clustered and need_rhythm then
         self._rhythm_cache = LinesLayout.updateBookRhythm(
-            self._rhythm_cache, self:_getPageKey(view), clustered, fallback_step
+            self._rhythm_cache, self:_getPageKey(view), clustered, fallback_step, current_pos
         )
+    end
+
+    local anchor_screen_y = nil
+    if self._rhythm_cache and self._rhythm_cache.anchor_doc_y then
+        anchor_screen_y = self._rhythm_cache.anchor_doc_y - current_pos
+    elseif self._rhythm_cache then
+        anchor_screen_y = self._rhythm_cache.anchor_y
     end
 
     local lines = LinesLayout.computeRuledLines({
@@ -607,6 +622,7 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         line_spacing_pct = metrics.line_spacing_pct,
         clustered_by_col = clustered,
         cached_rhythm = self._rhythm_cache,
+        anchor_y = anchor_screen_y,
     })
 
     if #lines == 0 then

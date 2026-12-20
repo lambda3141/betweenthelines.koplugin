@@ -8,6 +8,7 @@
 - Key line cache on column layout (`_computeLayoutKey`) and unify layout resets in `_resetForLayout` (fixes two-page split/continuous cache collisions).
 - Collect book-wide line spacing in a histogram across body-height lines, ignoring short/irregular pages and freezing after 12 samples (B4).
 - Add per-page uniform grid phase anchoring (`uniform_anchor = "per_page" | "fixed"`) using the longest contiguous run of body lines (B2).
+- Store uniform grid anchor in document coordinates (`anchor_doc_y`) so ruled lines track scrolling in continuous scroll mode (B1).
 
 ## [0.1.0] - 2026-12-20
 

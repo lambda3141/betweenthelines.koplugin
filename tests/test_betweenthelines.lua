@@ -696,6 +696,39 @@ do
     mock_doc.getTextFromPositions = orig_gtp
     plugin:setOption("line_mode", "uniform")
 
+    -- B1: scroll mode shifts uniform grid by -delta_pos (mod step) using document-space anchor
+    local orig_vm = mock_view.view_mode
+    local orig_gpos = mock_doc.getCurrentPos
+    local orig_gtp_b1 = mock_doc.getTextFromPositions
+    local scroll_pos = 100
+    mock_view.view_mode = "scroll"
+    mock_doc.getCurrentPos = function() return scroll_pos end
+    mock_doc.getTextFromPositions = function()
+        local sboxes = {}
+        for i = 0, 14 do
+            sboxes[#sboxes + 1] = { x = 40, y = 40 + i * 24 - (scroll_pos - 100), w = 120, h = 16 }
+        end
+        return { pos0 = "s0", pos1 = "s1", text = "scroll", sboxes = sboxes }
+    end
+    plugin:setOption("line_mode", "uniform")
+    plugin:setOption("uniform_anchor", "fixed")
+    plugin:invalidateCaches()
+    mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    local y_at_100 = plugin._last_lines[2].y
+    for _, delta in ipairs({ 7, 15, 43 }) do
+        scroll_pos = 100 + delta
+        mock_view.currently_scrolling = true
+        mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+        local expected_mod = (y_at_100 - delta) % 24
+        local got_mod = plugin._last_lines[2].y % 24
+        checkEq(got_mod, expected_mod, "B1: scroll by " .. delta .. "px shifts rules by -" .. delta .. "px (mod 24)")
+    end
+    mock_view.currently_scrolling = false
+    mock_view.view_mode = orig_vm
+    mock_doc.getCurrentPos = orig_gpos
+    mock_doc.getTextFromPositions = orig_gtp_b1
+    plugin:setOption("uniform_anchor", "per_page")
+
     -- setOption cache invalidation & preset tracking (Section 2.1)
     plugin:applyPreset("dotted_notebook")
     checkEq(plugin.cfg.preset, "dotted_notebook", "applyPreset keeps preset name")

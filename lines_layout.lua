@@ -318,6 +318,7 @@ function LinesLayout.newBookRhythm()
     return {
         step_y = nil,
         anchor_y = nil,
+        anchor_doc_y = nil,
         modal_h = nil,
         samples = 0,
         frozen = false,
@@ -331,8 +332,9 @@ end
 -- Ignores pages with fewer than 3 body lines or irregular TOC-like spacing so
 -- short/TOC pages cannot skew the book-wide line step. Freezes once
 -- MIN_RHYTHM_SAMPLES (12) samples are collected.
-function LinesLayout.updateBookRhythm(book, page_key, clustered_by_col, fallback_step)
+function LinesLayout.updateBookRhythm(book, page_key, clustered_by_col, fallback_step, current_pos)
     book = book or LinesLayout.newBookRhythm()
+    current_pos = current_pos or 0
     if book.frozen or type(clustered_by_col) ~= "table" then
         return book
     end
@@ -376,10 +378,11 @@ function LinesLayout.updateBookRhythm(book, page_key, clustered_by_col, fallback
                             book.height_hist[h] = (book.height_hist[h] or 0) + 1
                         end
                     end
-                    if not book.anchor_y then
+                    if not book.anchor_doc_y then
                         local _, anch = LinesLayout.measureLineRhythm(body_lines, fallback_step, book.modal_h)
                         if anch then
                             book.anchor_y = anch
+                            book.anchor_doc_y = anch + current_pos
                         end
                     end
                 end
