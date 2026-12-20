@@ -28,7 +28,7 @@ Lines are anchored just under the typographic baseline instead of the bottom of 
 
 In Night Mode, the plugin either adapts the line shade automatically (computed in logical space so hardware-inverted Kindles and software-inverted devices look identical, with an optional separate Night Mode darkness) or turns itself off. On color screens, you can pick neutral gray, notebook blue, warm sepia or any custom `#RRGGBB` hex color.
 
-It ignores PDFs, DjVu and other fixed-layout files, pauses text-position reads while you're dragging a selection or actively scrolling and can hide rules automatically on covers, image-heavy pages, chapter-opening pages or underneath saved and temporary highlights.
+It ignores PDFs, DjVu and other fixed-layout files, pauses text-position reads while you're dragging a selection or actively scrolling and can hide rules automatically on covers, image-heavy pages, chapter-opening pages, table-of-contents pages or underneath saved and temporary highlights.
 
 ## Performance
 
@@ -37,8 +37,6 @@ In the LuaJIT test harness at 1072x1448 (8-bit grayscale), drawing time is aroun
 Drawing is only half the work, though: follow-text, hybrid, per-page uniform and reading-ruler modes call CREngine's `getTextFromPositions` once per newly visited page to read line boxes (then keep them in a 48-page LRU cache so turning back is instant). Debug logs (`BetweenTheLines: extract ... draw ... lines ...`) print both timings in `crash.log` when KOReader debug logging is on.
 
 ## Compatibility
-
-Minimum KOReader version: TBD (tested against current KOReader master; requires `ReaderView:registerViewModule`, public `CreDocument:getTextFromPositions` and `ui/time`).
 
 Works on grayscale e-ink (Kindle, Kobo, PocketBook, including 4-bit BB4 fallback) and color screens (Android, Kaleido e-ink, desktop SDL) across all four screen rotations.
 
@@ -60,7 +58,7 @@ The main menu also holds `Line mode` (uniform, follow text lines or hybrid), `Li
 
 Under `Position & inset`, you'll find `Horizontal reach` (inset from screen edges, match text column width measured automatically from body lines, match each line's length in follow/hybrid modes or edge to edge), `Screen edge inset`, `Top/bottom grid margin`, `Uniform grid alignment` (per-page or fixed), `Max lines to fill in a gap` (hybrid mode), `Body text only` (skips headings, drop caps and footnotes), `Margin rule` (off, left, right or both, with gap, darkness and optional notebook red on color screens), `Alternating shaded bands` (with band darkness) and `Baseline offset` (-16 to +16 px).
 
-Under `Display & behavior`, you'll find `Status bar (footer)` (stop above or continue behind), `Two-page mode` (separate columns or continuous), `Hide on covers & image pages` (with coverage threshold), `Reading ruler` (enable, darkness and auto-turn page at the first or last line), `Hide on chapter-opening pages`, `Hide rules under highlights`, `Night Mode` (adapt or disable, plus separate Night Mode darkness) and `Line color tint` (neutral gray, notebook blue, warm sepia or custom `#RRGGBB` hex on color screens).
+Under `Display & behavior`, you'll find `Status bar (footer)` (stop above or continue behind), `Two-page mode` (separate columns or continuous), `Hide on covers & image pages` (with coverage threshold), `Reading ruler` (enable, darkness and auto-turn page at the first or last line), `Hide on chapter-opening pages`, `Hide on table-of-contents pages` (opt-in), `Hide rules under highlights`, `Night Mode` (adapt or disable, plus separate Night Mode darkness) and `Line color tint` (neutral gray, notebook blue, warm sepia or custom `#RRGGBB` hex on color screens).
 
 All Dispatcher actions are registered under the `rolling` (reflowable books) section for gestures, QuickMenu and profiles: toggle on/off, set preset (built-ins and user presets), cycle preset, cycle line style, cycle line mode, darker lines, lighter lines, cycle book override, toggle status bar mode, cycle grid pattern, toggle reading ruler, reading ruler next line and reading ruler previous line.
 
@@ -73,6 +71,8 @@ In uniform mode, `Align to each page` anchors to the longest contiguous run of b
 In hybrid mode, trailing blank-space filling uses KOReader's drawn-image coverage statistic to avoid running rules over embedded illustrations. Because that statistic is page-wide rather than per-image bounding boxes, any image on the page caps trailing rule extension to `Max lines to fill in a gap`.
 
 In continuous scroll mode, active drag-scrolling skips per-frame text extraction to stay responsive and moves the uniform grid using document coordinates (`anchor_doc_y - getCurrentPos()`). Once scrolling settles, normal extraction resumes.
+
+`Hide on table-of-contents pages` is heuristic and off by default: it checks whether internal links cover at least 60% of a column's lines via `getPageLinks(true)`, so dense endnote or index pages can trigger it too.
 
 The plugin UI is currently English-only (`gettext` wrappers are in place, no translation files yet).
 

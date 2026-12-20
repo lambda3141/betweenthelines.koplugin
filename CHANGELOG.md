@@ -23,6 +23,7 @@
 - Add alternating shaded bands (`alternate_bands`, `band_darkness`) with fast LUT-based rect blending (F8).
 - Add graph paper and dot grid patterns (`grid_pattern = "rules" | "graph" | "dot_grid"`) plus `Graph paper` and `Dot journal` presets (F7).
 - Add `hide_on_chapter_start` option to suppress rules on chapter-opening pages, including per-column suppression in two-page mode (F14).
+- Add opt-in `hide_on_toc_pages` option using internal-link row density (`getPageLinks(true)`) with per-column two-page support (F16).
 - Add `hide_under_highlights` option to cut horizontal rules, shaded bands, and dots around saved and temporary highlights (F15).
 - Add user presets with save, rename, delete, import/export, and clash deduplication (F10).
 - Add Dispatcher actions for setting presets, adjusting darkness, cycling book override, toggling footer mode, and cycling grid pattern (F13).
