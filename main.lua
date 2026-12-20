@@ -52,6 +52,7 @@ local LINE_STYLE_LABELS = {
     solid = _("Solid"),
     dotted = _("Dotted"),
     dashed = _("Dashed"),
+    double = _("Double"),
 }
 
 local LINE_REACH_LABELS = {
@@ -724,7 +725,8 @@ function BetweenTheLines:_compositeFooterStrip(footer, bb)
     end
     local bb_h = bb:getHeight()
     local y0 = math.max(0, bb_h - fh - 2)
-    local strip_items = LinesRenderer.clipItems(self._last_lines, y0, bb_h - 1, 2)
+    local extra = LinesRenderer.getRuleHeight(self.cfg, self._last_scale)
+    local strip_items = LinesRenderer.clipItems(self._last_lines, y0, bb_h - 1, extra)
     if #strip_items > 0 then
         LinesRenderer.drawItems(bb, strip_items, self._last_colors, self.cfg, self._last_scale)
     end

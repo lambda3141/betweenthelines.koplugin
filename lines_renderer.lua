@@ -402,6 +402,18 @@ function LinesRenderer.clipItems(items, y0, y1, extra_bottom)
     return out
 end
 
+function LinesRenderer.getDoubleGap(scale)
+    return max(2, floor(2 * (scale or 1.0) + 0.5))
+end
+
+function LinesRenderer.getRuleHeight(cfg, scale)
+    local thick = (cfg and cfg.line_thickness == 2) and 2 or 1
+    if cfg and cfg.line_style == "double" then
+        return thick * 2 + LinesRenderer.getDoubleGap(scale)
+    end
+    return thick
+end
+
 --- Draw heterogeneous items `{ kind = "h"|"v"|"band"|"dot", role = ... }` onto `bb`.
 function LinesRenderer.drawItems(bb, items, colors_by_role, cfg, scale)
     if not bb or not items or #items == 0 or not colors_by_role then
@@ -430,15 +442,33 @@ function LinesRenderer.drawItems(bb, items, colors_by_role, cfg, scale)
         if color and not isIdentityColor(color) then
             if kind == "h" then
                 local thick = it.thickness or default_thickness
-                local pat = getPattern(it.style or default_style)
-                for t = 0, thick - 1 do
-                    LinesRenderer.blendHSpan(bb, it.x0, it.x1, it.y + t, color, pat)
+                local style = it.style or default_style
+                if style == "double" then
+                    local gap = LinesRenderer.getDoubleGap(scale)
+                    for t = 0, thick - 1 do
+                        LinesRenderer.blendHSpan(bb, it.x0, it.x1, it.y + t, color, nil)
+                        LinesRenderer.blendHSpan(bb, it.x0, it.x1, it.y + gap + thick + t, color, nil)
+                    end
+                else
+                    local pat = getPattern(style)
+                    for t = 0, thick - 1 do
+                        LinesRenderer.blendHSpan(bb, it.x0, it.x1, it.y + t, color, pat)
+                    end
                 end
             elseif kind == "v" then
                 local thick = it.thickness or default_thickness
-                local pat = it.style and getPattern(it.style) or nil
-                for t = 0, thick - 1 do
-                    LinesRenderer.blendVSpan(bb, it.x + t, it.y0, it.y1, color, pat)
+                local style = it.style
+                if style == "double" then
+                    local gap = LinesRenderer.getDoubleGap(scale)
+                    for t = 0, thick - 1 do
+                        LinesRenderer.blendVSpan(bb, it.x + t, it.y0, it.y1, color, nil)
+                        LinesRenderer.blendVSpan(bb, it.x + gap + thick + t, it.y0, it.y1, color, nil)
+                    end
+                else
+                    local pat = style and getPattern(style) or nil
+                    for t = 0, thick - 1 do
+                        LinesRenderer.blendVSpan(bb, it.x + t, it.y0, it.y1, color, pat)
+                    end
                 end
             elseif kind == "band" then
                 LinesRenderer.blendRect(bb, it.x0, it.y0, it.x1, it.y1, color)

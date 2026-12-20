@@ -680,6 +680,19 @@ do
     checkEq(#clipped, 4, "clipItems keeps matching h, v, band, dot and drops out-of-strip h")
     checkEq(clipped[2].y0, 35, "clipItems clamps v.y0 to strip top")
     checkEq(clipped[3].y0, 35, "clipItems clamps band.y0 to strip top")
+
+    -- F5: double rules paint both rows, leave gap row white, and clipItems catches second row
+    local dbl_bb = newMockBB(64, 48, TYPE_BB8, 0, 0)
+    local dbl_cfg = LinesConfig.normalize({ line_style = "double", line_thickness = 1, line_darkness = 25 })
+    local dbl_c = LinesConfig.resolveLineColor(dbl_cfg, false, false)
+    LinesRenderer.drawRuledLines(dbl_bb, { { x0 = 5, x1 = 55, y = 20 } }, dbl_cfg, dbl_c, 1.0)
+    checkEq(dbl_bb:getPixel(25, 20).a, dbl_c.g8, "F5: double rule first row painted at y=20")
+    checkEq(dbl_bb:getPixel(25, 21).a, 255, "F5: double rule gap row y=21 stays white")
+    checkEq(dbl_bb:getPixel(25, 22).a, 255, "F5: double rule gap row y=22 stays white")
+    checkEq(dbl_bb:getPixel(25, 23).a, dbl_c.g8, "F5: double rule second row painted at y=23")
+    local dbl_extra = LinesRenderer.getRuleHeight(dbl_cfg, 1.0)
+    local dbl_clip = LinesRenderer.clipItems({ { kind = "h", x0 = 5, x1 = 55, y = 32 } }, 35, 48, dbl_extra)
+    checkEq(#dbl_clip, 1, "F5: footer strip clipping includes double rule whose second row reaches strip")
 end
 
 -- ============================================================================
