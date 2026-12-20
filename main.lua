@@ -966,6 +966,19 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
+                return self:_markOverride(_("Body text only (skip headings/footnotes)"), "body_text_only")
+            end,
+            enabled_func = function() return self.cfg.line_mode ~= "uniform" end,
+            checked_func = function() return self.cfg.body_text_only end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:setOption("body_text_only", not self.cfg.body_text_only, {
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
                 local v = self.cfg.line_v_offset
                 return self:_markOverride(
                     T(_("Baseline offset: %1 px"), v > 0 and ("+" .. v) or tostring(v)),

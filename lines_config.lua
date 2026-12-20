@@ -45,6 +45,7 @@ LinesConfig.DEFAULTS = {
     line_v_offset = 0,              -- scaled px vertical nudge from baseline (-16..16)
     line_thickness = 1,             -- 1 or 2 px
     line_darkness = 25,             -- 5..85% darkness
+    body_text_only = false,         -- exclude headings/drop caps/footnotes in per-line & hybrid modes
 
     -- Layout & smart behavior
     uniform_anchor = "per_page",    -- "per_page" | "fixed"
@@ -66,6 +67,7 @@ LinesConfig.PRESET_KEYS = {
     "line_thickness",
     "line_darkness",
     "line_tint",
+    "body_text_only",
 }
 
 LinesConfig.PRESET_KEY_SET = {}
@@ -78,6 +80,7 @@ LinesConfig.LAYOUT_KEYS = {
     footer_mode = true,
     line_mode = true,
     uniform_anchor = true,
+    body_text_only = true,
 }
 
 LinesConfig.PRESETS = {

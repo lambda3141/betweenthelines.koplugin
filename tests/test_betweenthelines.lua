@@ -383,6 +383,24 @@ do
     })
     checkEq(la_fixed[1].y, lb_fixed[1].y, "B2: fixed mode keeps identical book-wide phase across pages")
     cfg.uniform_anchor = "per_page"
+
+    -- F2: body_text_only excludes headings (2x) and footnotes (0.7x)
+    local mixed_page = {
+        { x0 = 70, y0 = 60, x1 = 420, y1 = 112 },  -- heading h=52 (2x)
+        { x0 = 70, y0 = 150, x1 = 900, y1 = 176 }, -- body h=26
+        { x0 = 70, y0 = 186, x1 = 900, y1 = 212 }, -- body h=26
+        { x0 = 70, y0 = 222, x1 = 900, y1 = 248 }, -- body h=26
+        { x0 = 70, y0 = 258, x1 = 900, y1 = 284 }, -- body h=26
+        { x0 = 70, y0 = 900, x1 = 600, y1 = 918 }, -- footnote h=18 (~0.69x)
+    }
+    cfg.line_mode = "per_line"
+    cfg.body_text_only = false
+    local l_all = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = { mixed_page } })
+    checkEq(#l_all, 6, "F2: body_text_only=false keeps heading and footnote")
+    cfg.body_text_only = true
+    local l_body = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = { mixed_page } })
+    checkEq(#l_body, 4, "F2: body_text_only=true excludes 2x heading and 0.7x footnote")
+    cfg.body_text_only = false
 end
 
 -- ============================================================================

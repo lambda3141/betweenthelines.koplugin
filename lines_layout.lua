@@ -460,6 +460,7 @@ function LinesLayout.computeRuledLines(params)
     local clustered_by_col = params.clustered_by_col
 
     if cfg.line_mode == "per_line" then
+        local known_mh = updated_rhythm and updated_rhythm.modal_h or nil
         for c = 1, #cols do
             local col = cols[c]
             local lx0, lx1 = computeLineSpan(col, cfg, scale)
@@ -467,6 +468,9 @@ function LinesLayout.computeRuledLines(params)
             local y_max = col.y1 - 1
             local col_lines = clustered_by_col and clustered_by_col[c]
             if col_lines and #col_lines > 0 then
+                if cfg.body_text_only then
+                    col_lines = LinesLayout.filterBodyLines(col_lines, known_mh)
+                end
                 local last_y = nil
                 for i = 1, #col_lines do
                     local ly = floor(estimateBaselineY(col_lines[i]) + v_offset + 0.5)
