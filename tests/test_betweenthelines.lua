@@ -212,6 +212,16 @@ do
     local blue_c = LinesConfig.resolveLineColor(cfg, false, true)
     checkEq(blue_c.is_color, true, "notebook_blue sets is_color")
     check(blue_c.b > blue_c.r, "notebook_blue is bluer than red")
+
+    -- F11: separate Night Mode darkness
+    local f11_cfg = LinesConfig.normalize({ line_darkness = 25, night_darkness_custom = false, night_line_darkness = 70 })
+    local n_default = LinesConfig.resolveColors(f11_cfg, true, false).rule.g8
+    local d_before = LinesConfig.resolveColors(f11_cfg, false, false).rule.g8
+    f11_cfg.night_darkness_custom = true
+    local n_custom = LinesConfig.resolveColors(f11_cfg, true, false).rule.g8
+    local d_after = LinesConfig.resolveColors(f11_cfg, false, false).rule.g8
+    checkEq(d_before, d_after, "F11: day color unaffected by night_darkness_custom")
+    check(n_custom < n_default, "F11: higher night_line_darkness produces brighter night-mode screen rule (lower logical g8)")
 end
 
 -- ============================================================================

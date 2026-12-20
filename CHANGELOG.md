@@ -17,6 +17,7 @@
 - Add `line_length` horizontal reach to match each rendered line's own width in follow-text and hybrid modes (F3).
 - Add `hybrid` line mode (follow actual text lines while filling blank gaps and trailing page space), `hybrid_max_gap_lines`, and the `Notebook page` preset (F1).
 - Add `double` ruled line style with footer strip clipping for the second row (F5).
+- Add separate Night Mode line darkness controls (`night_darkness_custom`, `night_line_darkness`) (F11).
 
 ## [0.1.0] - 2026-12-20
 

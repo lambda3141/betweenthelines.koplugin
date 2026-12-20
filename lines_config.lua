@@ -58,6 +58,8 @@ LinesConfig.DEFAULTS = {
 
     -- Display modes
     night_mode_behavior = "adapt",  -- "adapt" | "disable"
+    night_darkness_custom = false,  -- use separate darkness in Night Mode
+    night_line_darkness = 25,       -- 5..85% darkness in Night Mode
     line_tint = "neutral",          -- "neutral" | "notebook_blue" | "warm_sepia"
 }
 
@@ -168,6 +170,7 @@ LinesConfig.NUMERIC_BOUNDS = {
     line_v_offset = { -16, 16 },
     line_thickness = { 1, 2 },
     line_darkness = { 5, 85 },
+    night_line_darkness = { 5, 85 },
     hybrid_max_gap_lines = { 0, 10 },
     image_hide_threshold = { 15, 85 },
 }
@@ -297,12 +300,16 @@ end
 
 --- Resolve logical ruled-line color `{ r, g, b, g8, is_color }`.
 function LinesConfig.resolveLineColor(cfg, is_night, use_color)
-    return LinesConfig.resolveRoleColor(cfg.line_darkness, cfg.line_tint, is_night, use_color)
+    local dark = (is_night and cfg.night_darkness_custom)
+        and cfg.night_line_darkness or cfg.line_darkness
+    return LinesConfig.resolveRoleColor(dark, cfg.line_tint, is_night, use_color)
 end
 
 --- Resolve role color table `{ rule, margin, band, ruler }` for drawItems().
 function LinesConfig.resolveColors(cfg, is_night, use_color)
-    local rule = LinesConfig.resolveRoleColor(cfg.line_darkness, cfg.line_tint, is_night, use_color)
+    local rule_dark = (is_night and cfg.night_darkness_custom)
+        and cfg.night_line_darkness or cfg.line_darkness
+    local rule = LinesConfig.resolveRoleColor(rule_dark, cfg.line_tint, is_night, use_color)
     local margin_tint = (cfg.margin_rule_tint == "red") and "red" or cfg.line_tint
     local margin = LinesConfig.resolveRoleColor(
         cfg.margin_rule_darkness or cfg.line_darkness, margin_tint, is_night, use_color

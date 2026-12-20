@@ -1103,9 +1103,48 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     "night_mode_behavior"
                 )
             end,
-            sub_item_table = self:_makeRadioItems(
-                "night_mode_behavior", LinesConfig.NIGHT_MODES, NIGHT_MODE_LABELS
-            ),
+            sub_item_table = (function()
+                local items = self:_makeRadioItems(
+                    "night_mode_behavior", LinesConfig.NIGHT_MODES, NIGHT_MODE_LABELS
+                )
+                items[#items].separator = true
+                items[#items + 1] = {
+                    text_func = function()
+                        return self:_markOverride(_("Use separate Night Mode darkness"), "night_darkness_custom")
+                    end,
+                    enabled_func = function() return self.cfg.night_mode_behavior == "adapt" end,
+                    checked_func = function() return self.cfg.night_darkness_custom end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self:setOption("night_darkness_custom", not self.cfg.night_darkness_custom, {
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                }
+                items[#items + 1] = {
+                    text_func = function()
+                        return self:_markOverride(
+                            T(_("Night Mode line darkness: %1%"), self.cfg.night_line_darkness),
+                            "night_line_darkness"
+                        )
+                    end,
+                    enabled_func = function()
+                        return self.cfg.night_mode_behavior == "adapt" and self.cfg.night_darkness_custom
+                    end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self:_openSpinSetting({
+                            key = "night_line_darkness",
+                            title = _("Night Mode line darkness"),
+                            step = 5,
+                            hold_step = 15,
+                            unit = "%",
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                }
+                return items
+            end)(),
         },
         {
             text_func = function()
