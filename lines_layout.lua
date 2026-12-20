@@ -413,6 +413,64 @@ function LinesLayout.updateBookRhythm(book, page_key, clustered_by_col, fallback
     return book
 end
 
+--- Measure text column edges (median x0, 90th-percentile x1) from body lines (F4).
+-- Requires at least 5 body lines so indented first lines stay a minority.
+-- Updates `measured_cols[c]` in place and returns `measured_cols`.
+function LinesLayout.measureTextColumns(measured_cols, clustered_by_col, known_modal_h)
+    measured_cols = measured_cols or {}
+    if type(clustered_by_col) ~= "table" then
+        return measured_cols
+    end
+    for c = 1, #clustered_by_col do
+        local col_lines = clustered_by_col[c]
+        if type(col_lines) == "table" and #col_lines >= 5 then
+            local body = LinesLayout.filterBodyLines(col_lines, known_modal_h)
+            if #body >= 5 then
+                local xs0, xs1 = {}, {}
+                for i = 1, #body do
+                    xs0[#xs0 + 1] = body[i].x0
+                    xs1[#xs1 + 1] = body[i].x1
+                end
+                sort(xs0)
+                sort(xs1)
+                local n = #xs0
+                local med_x0 = xs0[floor((n + 1) / 2)]
+                local p90_idx = max(1, min(n, ceil(n * 0.90)))
+                local p90_x1 = xs1[p90_idx]
+                if p90_x1 > med_x0 + 8 then
+                    local prev = measured_cols[c]
+                    if not prev or n >= prev.count then
+                        measured_cols[c] = {
+                            text_x0 = floor(med_x0 + 0.5),
+                            text_x1 = floor(p90_x1 + 0.5),
+                            count = n,
+                        }
+                    end
+                end
+            end
+        end
+    end
+    return measured_cols
+end
+
+--- Apply measured column text edges onto computed column rects when available.
+function LinesLayout.applyMeasuredColumns(cols, measured_cols)
+    if not cols or not measured_cols then
+        return cols
+    end
+    for c = 1, #cols do
+        local m = measured_cols[c]
+        if m and m.text_x0 and m.text_x1 then
+            local col = cols[c]
+            local lx0 = max(col.x0, min(col.x1 - 5, m.text_x0))
+            local lx1 = min(col.x1 - 1, max(lx0 + 4, m.text_x1))
+            col.text_x0 = lx0
+            col.text_x1 = lx1
+        end
+    end
+    return cols
+end
+
 --- Compute horizontal `[lx0, lx1]` span for ruled lines inside a column.
 local function computeLineSpan(col, cfg, scale)
     local safe_x0 = col.x0

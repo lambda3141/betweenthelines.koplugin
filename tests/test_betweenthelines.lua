@@ -401,6 +401,35 @@ do
     local l_body = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = { mixed_page } })
     checkEq(#l_body, 4, "F2: body_text_only=true excludes 2x heading and 0.7x footnote")
     cfg.body_text_only = false
+
+    -- F4: text column width measured from page (median x0 ignores indents, 90th-pct x1, >=5 lines)
+    local few_lines = {
+        { x0 = 92, y0 = 100, x1 = 880, y1 = 124 },
+        { x0 = 92, y0 = 136, x1 = 880, y1 = 160 },
+        { x0 = 92, y0 = 172, x1 = 880, y1 = 196 },
+        { x0 = 92, y0 = 208, x1 = 880, y1 = 232 },
+    }
+    local mc_few = LinesLayout.measureTextColumns(nil, { few_lines })
+    checkEq(mc_few[1], nil, "F4: fewer than 5 body lines falls back to margins")
+
+    local indented_col1 = {
+        { x0 = 128, y0 = 100, x1 = 740, y1 = 124 }, -- indented first line
+        { x0 = 94,  y0 = 136, x1 = 742, y1 = 160 },
+        { x0 = 94,  y0 = 172, x1 = 738, y1 = 196 },
+        { x0 = 94,  y0 = 208, x1 = 520, y1 = 232 }, -- short last line
+        { x0 = 128, y0 = 250, x1 = 740, y1 = 274 }, -- indented first line
+        { x0 = 94,  y0 = 286, x1 = 744, y1 = 310 },
+        { x0 = 94,  y0 = 322, x1 = 741, y1 = 346 },
+    }
+    local col2_lines = {}
+    for i = 0, 5 do
+        col2_lines[#col2_lines + 1] = { x0 = 862, y0 = 100 + i * 36, x1 = 1522, y1 = 124 + i * 36 }
+    end
+    local mc = LinesLayout.measureTextColumns(nil, { indented_col1, col2_lines })
+    checkEq(mc[1].text_x0, 94, "F4: median x0 ignores minority first-line indents")
+    check(mc[1].text_x1 >= 740 and mc[1].text_x1 <= 744, "F4: 90th-percentile x1 ignores short last line")
+    checkEq(mc[2].text_x0, 862, "F4: two-page column 2 measured independently")
+    checkEq(mc[2].text_x1, 1522, "F4: two-page column 2 right edge measured independently")
 end
 
 -- ============================================================================

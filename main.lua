@@ -146,6 +146,7 @@ function BetweenTheLines:init()
     self._max_line_cache_pages = MAX_LINE_CACHE_PAGES
     self._rhythm_cache = nil
     self._rhythm_layout_key = nil
+    self._measured_cols = nil
     self._last_lines = nil
     self._last_colors = nil
     self._last_scale = 1.0
@@ -315,6 +316,7 @@ function BetweenTheLines:invalidateCaches()
     self._line_cache_order = {}
     self._rhythm_cache = nil
     self._rhythm_layout_key = nil
+    self._measured_cols = nil
     self._last_lines = nil
     self._last_colors = nil
 end
@@ -516,6 +518,7 @@ function BetweenTheLines:_resetForLayout(layout_key)
     end
     self._rhythm_layout_key = layout_key
     self._rhythm_cache = nil
+    self._measured_cols = nil
     self._line_cache = {}
     self._line_cache_order = {}
 end
@@ -636,7 +639,9 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local clustered = nil
     local need_rhythm = not (self._rhythm_cache and self._rhythm_cache.frozen)
     local need_page_anchor = (self.cfg.line_mode == "uniform" and self.cfg.uniform_anchor == "per_page")
-    if self.cfg.line_mode == "per_line" or need_rhythm or need_page_anchor then
+    local need_measured_cols = (self.cfg.line_reach == "text_width")
+        and (not self._measured_cols or #self._measured_cols < #cols)
+    if self.cfg.line_mode == "per_line" or need_rhythm or need_page_anchor or need_measured_cols then
         clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
@@ -655,6 +660,11 @@ function BetweenTheLines:_compositeFullPage(view, bb)
             self._rhythm_cache, self:_getPageKey(view), clustered, fallback_step, current_pos
         )
     end
+    if clustered then
+        local mh = self._rhythm_cache and self._rhythm_cache.modal_h or nil
+        self._measured_cols = LinesLayout.measureTextColumns(self._measured_cols, clustered, mh)
+    end
+    LinesLayout.applyMeasuredColumns(cols, self._measured_cols)
 
     local anchor_screen_y = nil
     if self._rhythm_cache and self._rhythm_cache.anchor_doc_y then
