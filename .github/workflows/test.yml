@@ -28,4 +28,4 @@ jobs:
         run: luacheck .
 
       - name: Run LuaJIT unit tests
-        run: luajit tests/test_betweenthelines.lua
+        run: luajit tests/run.lua
