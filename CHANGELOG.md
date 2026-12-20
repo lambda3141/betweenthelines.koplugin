@@ -19,6 +19,7 @@
 - Add `double` ruled line style with footer strip clipping for the second row (F5).
 - Add separate Night Mode line darkness controls (`night_darkness_custom`, `night_line_darkness`) (F11).
 - Add custom hex line color (`line_tint = "custom"`, `custom_tint_hex`) with hue-preserving day/night scaling (F12).
+- Add vertical margin rules (`off`, `left`, `right`, `both`) with configurable gap, darkness, and optional notebook-red tint on color screens (F6).
 
 ## [0.1.0] - 2026-12-20
 

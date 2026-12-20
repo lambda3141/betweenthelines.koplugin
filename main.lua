@@ -90,6 +90,18 @@ local COLOR_TINT_LABELS = {
     custom = _("Custom hex"),
 }
 
+local MARGIN_RULE_LABELS = {
+    off = _("Off"),
+    left = _("Left margin"),
+    right = _("Right margin"),
+    both = _("Both margins"),
+}
+
+local MARGIN_TINT_LABELS = {
+    match_lines = _("Match ruled lines"),
+    red = _("Notebook red"),
+}
+
 local function isColorScreen()
     return Screen ~= nil
         and Screen.isColorEnabled ~= nil
@@ -645,7 +657,7 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local clustered = nil
     local need_rhythm = not (self._rhythm_cache and self._rhythm_cache.frozen)
     local need_page_anchor = (self.cfg.line_mode == "uniform" and self.cfg.uniform_anchor == "per_page")
-    local need_measured_cols = (self.cfg.line_reach == "text_width")
+    local need_measured_cols = (self.cfg.line_reach == "text_width" or self.cfg.margin_rule ~= "off")
         and (not self._measured_cols or #self._measured_cols < #cols)
     if self.cfg.line_mode == "per_line" or self.cfg.line_mode == "hybrid" or need_rhythm or need_page_anchor or need_measured_cols then
         clustered = self:_getClusteredLines(view, metrics, cols)
@@ -691,24 +703,33 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         img_coverage = metrics.img_coverage,
     })
 
-    if #lines == 0 then
+    local items = {}
+    for i = 1, #lines do
+        items[#items + 1] = lines[i]
+    end
+    local margin_items = LinesLayout.computeMarginRules(cols, lines, self.cfg, metrics.scale)
+    for i = 1, #margin_items do
+        items[#items + 1] = margin_items[i]
+    end
+
+    if #items == 0 then
         return
     end
 
     local use_color = isColorScreen() and bb:isRGB()
     local colors = LinesConfig.resolveColors(self.cfg, is_night, use_color)
 
-    self._last_lines = lines
+    self._last_lines = items
     self._last_colors = colors
     self._last_scale = metrics.scale
     self._needs_dither = (colors.rule.is_color == true or colors.margin.is_color == true)
         and (Device ~= nil and Device.hasKaleidoWfm ~= nil and Device:hasKaleidoWfm() == true)
 
     local t_draw0 = time.now()
-    LinesRenderer.drawItems(bb, lines, colors, self.cfg, metrics.scale)
+    LinesRenderer.drawItems(bb, items, colors, self.cfg, metrics.scale)
     local draw_ms = time.to_ms(time.now() - t_draw0)
 
-    logger.dbg("BetweenTheLines: extract", extract_ms, "draw", draw_ms, "lines", #lines)
+    logger.dbg("BetweenTheLines: extract", extract_ms, "draw", draw_ms, "lines", #items)
 end
 
 function BetweenTheLines:_compositeFooterStrip(footer, bb)
@@ -1018,6 +1039,68 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     touchmenu_instance = touchmenu_instance,
                 })
             end,
+        },
+        {
+            text_func = function()
+                return self:_markOverride(
+                    T(_("Margin rule: %1"), MARGIN_RULE_LABELS[self.cfg.margin_rule] or self.cfg.margin_rule),
+                    "margin_rule"
+                )
+            end,
+            sub_item_table = (function()
+                local items = self:_makeRadioItems(
+                    "margin_rule", LinesConfig.MARGIN_RULES, MARGIN_RULE_LABELS
+                )
+                items[#items].separator = true
+                items[#items + 1] = {
+                    text_func = function()
+                        return self:_markOverride(T(_("Margin gap: %1 px"), self.cfg.margin_rule_gap), "margin_rule_gap")
+                    end,
+                    enabled_func = function() return self.cfg.margin_rule ~= "off" end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self:_openSpinSetting({
+                            key = "margin_rule_gap",
+                            title = _("Margin rule gap"),
+                            info = _("Distance between the vertical margin rule and the text column edge."),
+                            step = 2,
+                            hold_step = 8,
+                            unit = "px",
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                }
+                items[#items + 1] = {
+                    text_func = function()
+                        return self:_markOverride(T(_("Margin darkness: %1%"), self.cfg.margin_rule_darkness), "margin_rule_darkness")
+                    end,
+                    enabled_func = function() return self.cfg.margin_rule ~= "off" end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self:_openSpinSetting({
+                            key = "margin_rule_darkness",
+                            title = _("Margin rule darkness"),
+                            step = 5,
+                            hold_step = 15,
+                            unit = "%",
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                }
+                items[#items + 1] = {
+                    text_func = function()
+                        return self:_markOverride(
+                            T(_("Margin tint: %1"), MARGIN_TINT_LABELS[self.cfg.margin_rule_tint] or self.cfg.margin_rule_tint),
+                            "margin_rule_tint"
+                        )
+                    end,
+                    enabled_func = function() return self.cfg.margin_rule ~= "off" and isColorScreen() end,
+                    sub_item_table = self:_makeRadioItems(
+                        "margin_rule_tint", LinesConfig.MARGIN_RULE_TINTS, MARGIN_TINT_LABELS
+                    ),
+                }
+                return items
+            end)(),
         },
         {
             text_func = function()

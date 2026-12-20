@@ -23,6 +23,8 @@ LinesConfig.FOOTER_MODES = { "above_footer", "behind_footer" }
 LinesConfig.TWO_PAGE_MODES = { "split", "continuous" }
 LinesConfig.NIGHT_MODES = { "adapt", "disable" }
 LinesConfig.COLOR_TINTS = { "neutral", "notebook_blue", "warm_sepia", "custom" }
+LinesConfig.MARGIN_RULES = { "off", "left", "right", "both" }
+LinesConfig.MARGIN_RULE_TINTS = { "match_lines", "red" }
 
 LinesConfig.PRESET_ORDER = {
     "classic_ruled",
@@ -62,6 +64,12 @@ LinesConfig.DEFAULTS = {
     night_line_darkness = 25,       -- 5..85% darkness in Night Mode
     line_tint = "neutral",          -- "neutral" | "notebook_blue" | "warm_sepia" | "custom"
     custom_tint_hex = "#4A6FA5",    -- #RRGGBB for line_tint == "custom"
+
+    -- Margin rule (F6)
+    margin_rule = "off",            -- "off" | "left" | "right" | "both"
+    margin_rule_gap = 8,            -- 0..60 scaled px from text column edge
+    margin_rule_darkness = 40,      -- 5..85% darkness
+    margin_rule_tint = "match_lines", -- "match_lines" | "red"
 }
 
 LinesConfig.PRESET_KEYS = {
@@ -73,6 +81,10 @@ LinesConfig.PRESET_KEYS = {
     "line_darkness",
     "line_tint",
     "custom_tint_hex",
+    "margin_rule",
+    "margin_rule_gap",
+    "margin_rule_darkness",
+    "margin_rule_tint",
     "body_text_only",
     "hybrid_max_gap_lines",
 }
@@ -162,6 +174,8 @@ local VALID_SETS = {
     two_page_mode = makeSet(LinesConfig.TWO_PAGE_MODES),
     night_mode_behavior = makeSet(LinesConfig.NIGHT_MODES),
     line_tint = makeSet(LinesConfig.COLOR_TINTS),
+    margin_rule = makeSet(LinesConfig.MARGIN_RULES),
+    margin_rule_tint = makeSet(LinesConfig.MARGIN_RULE_TINTS),
     preset = makeSet(LinesConfig.PRESET_ORDER),
 }
 VALID_SETS.preset.custom = true
@@ -174,6 +188,8 @@ LinesConfig.NUMERIC_BOUNDS = {
     line_darkness = { 5, 85 },
     night_line_darkness = { 5, 85 },
     hybrid_max_gap_lines = { 0, 10 },
+    margin_rule_gap = { 0, 60 },
+    margin_rule_darkness = { 5, 85 },
     image_hide_threshold = { 15, 85 },
 }
 

@@ -744,4 +744,55 @@ function LinesLayout.computeRuledLines(params)
     return lines, updated_rhythm
 end
 
+--- Compute vertical margin rule items (F6) for each column.
+-- Each vertical rule spans from the first to last horizontal rule in its column,
+-- or from `col.y0 + v_inset` to `col.y1 - 1 - v_inset` if the column has no rules.
+function LinesLayout.computeMarginRules(cols, horiz_lines, cfg, scale)
+    if not cfg or cfg.margin_rule == "off" or not cols or #cols == 0 then
+        return {}
+    end
+    scale = scale or 1.0
+    local gap = max(0, floor((cfg.margin_rule_gap or 8) * scale + 0.5))
+    local v_inset = max(0, floor((cfg.line_v_inset or 18) * scale + 0.5))
+    local thick = (cfg.line_thickness == 2) and 2 or 1
+
+    -- Track min/max horizontal rule Y per column
+    local col_min_y, col_max_y = {}, {}
+    if horiz_lines then
+        for i = 1, #horiz_lines do
+            local seg = horiz_lines[i]
+            local cx = (seg.x0 + seg.x1) * 0.5
+            for c = 1, #cols do
+                local col = cols[c]
+                if cx >= col.x0 and cx < col.x1 then
+                    if not col_min_y[c] or seg.y < col_min_y[c] then col_min_y[c] = seg.y end
+                    if not col_max_y[c] or seg.y > col_max_y[c] then col_max_y[c] = seg.y end
+                    break
+                end
+            end
+        end
+    end
+
+    local items = {}
+    local draw_left = (cfg.margin_rule == "left" or cfg.margin_rule == "both")
+    local draw_right = (cfg.margin_rule == "right" or cfg.margin_rule == "both")
+
+    for c = 1, #cols do
+        local col = cols[c]
+        local y0 = col_min_y[c] or (col.y0 + v_inset)
+        local y1 = col_max_y[c] or (col.y1 - 1 - v_inset)
+        if y1 >= y0 then
+            if draw_left then
+                local x = max(col.x0, min(col.x1 - thick, col.text_x0 - gap))
+                items[#items + 1] = { kind = "v", x = x, y0 = y0, y1 = y1, role = "margin", col = c }
+            end
+            if draw_right then
+                local x = max(col.x0, min(col.x1 - thick, col.text_x1 + gap))
+                items[#items + 1] = { kind = "v", x = x, y0 = y0, y1 = y1, role = "margin", col = c }
+            end
+        end
+    end
+    return items
+end
+
 return LinesLayout

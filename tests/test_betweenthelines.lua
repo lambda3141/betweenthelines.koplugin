@@ -557,6 +557,32 @@ do
     })
     check(#l_empty > 25, "F1: empty page falls back to uniform grid")
     cfg.line_mode = "uniform"
+
+    -- F6: vertical margin rule in single & two-page views + red tint only on color screens
+    cfg.margin_rule = "left"
+    cfg.margin_rule_gap = 10
+    local m1 = LinesLayout.computeMarginRules(cols, l_empty, cfg, 1.0)
+    checkEq(#m1, 1, "F6: single page left margin rule emits 1 vertical item")
+    checkEq(m1[1].kind, "v", "F6: item kind is v")
+    checkEq(m1[1].role, "margin", "F6: item role is margin")
+    checkEq(m1[1].x, cols[1].text_x0 - 10, "F6: left margin positioned at text_x0 - gap")
+    checkEq(m1[1].y0, l_empty[1].y, "F6: vertical span starts at first rule y")
+    checkEq(m1[1].y1, l_empty[#l_empty].y, "F6: vertical span ends at last rule y")
+
+    cfg.margin_rule = "both"
+    local m2 = LinesLayout.computeMarginRules(cols2, {}, cfg, 1.0)
+    checkEq(#m2, 4, "F6: two-page both margins emits 4 vertical items")
+    checkEq(m2[1].x, cols2[1].text_x0 - 10, "F6: col 1 left margin")
+    checkEq(m2[2].x, cols2[1].text_x1 + 10, "F6: col 1 right margin")
+    checkEq(m2[3].x, cols2[2].text_x0 - 10, "F6: col 2 left margin")
+    checkEq(m2[4].x, cols2[2].text_x1 + 10, "F6: col 2 right margin")
+
+    cfg.margin_rule_tint = "red"
+    local mc_color = LinesConfig.resolveColors(cfg, false, true).margin
+    local mc_eink = LinesConfig.resolveColors(cfg, false, false).margin
+    check(mc_color.r > mc_color.g and mc_color.r > mc_color.b, "F6: red margin tint is red on color screen")
+    checkEq(mc_eink.r, mc_eink.g, "F6: red margin tint falls back to neutral gray on e-ink")
+    cfg.margin_rule = "off"
 end
 
 -- ============================================================================
