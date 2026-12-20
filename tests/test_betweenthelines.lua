@@ -622,6 +622,34 @@ do
     LinesRenderer.drawItems(b_sw, bands, b_night, cfg, 1.0)
     checkEq(b_hw:getDisplayedGray(100, 85, true), b_sw:getDisplayedGray(100, 85, false), "F8: night HW/SW parity on shaded band")
     cfg.alternate_bands = false
+
+    -- F7: graph paper square cells, dot_grid count = rows * cols, disabled in per_line
+    cfg.line_mode = "uniform"
+    cfg.grid_pattern = "graph"
+    local g_items = LinesLayout.applyGridPattern(small_cols, sample_rules, 30, cfg, 1.0)
+    local h_cnt, v_xs = 0, {}
+    for i = 1, #g_items do
+        if (g_items[i].kind or "h") == "h" then h_cnt = h_cnt + 1
+        elseif g_items[i].kind == "v" then v_xs[#v_xs + 1] = g_items[i].x end
+    end
+    checkEq(h_cnt, 4, "F7: graph keeps all 4 horizontal rules")
+    check(#v_xs >= 4, "F7: graph adds vertical rules")
+    checkNear(v_xs[2] - v_xs[1], 30, 1, "F7: graph cell width equals line step (square cells)")
+
+    cfg.grid_pattern = "dot_grid"
+    local d_items = LinesLayout.applyGridPattern(small_cols, sample_rules, 30, cfg, 1.0)
+    local dot_cnt, dh_cnt = 0, 0
+    for i = 1, #d_items do
+        if d_items[i].kind == "dot" then dot_cnt = dot_cnt + 1 else dh_cnt = dh_cnt + 1 end
+    end
+    checkEq(dh_cnt, 0, "F7: dot_grid omits horizontal rules")
+    checkEq(dot_cnt, #sample_rules * #v_xs, "F7: dot_grid dot count equals rows * columns")
+
+    cfg.line_mode = "per_line"
+    local pl_grid = LinesLayout.applyGridPattern(small_cols, sample_rules, 30, cfg, 1.0)
+    checkEq(#pl_grid, #sample_rules, "F7: grid_pattern ignored in per_line mode")
+    cfg.line_mode = "uniform"
+    cfg.grid_pattern = "rules"
 end
 
 -- ============================================================================
@@ -1198,6 +1226,19 @@ do
     io.write(string.format("Benchmark (1072x1448 BB8, alternating bands): %.3f ms / page\n", b_ms))
     check(b_ms < 10, "F8: alternating shaded bands draw under 10ms")
     cfg.alternate_bands = false
+
+    -- F7 benchmark: graph grid
+    cfg.grid_pattern = "graph"
+    local g_bench = LinesLayout.applyGridPattern(cols, lines, 46, cfg, 1.88)
+    local tg0 = os.clock()
+    for _ = 1, b_runs do
+        LinesRenderer.drawItems(bb, g_bench, bc, cfg, 1.88)
+    end
+    local tg1 = os.clock()
+    local g_ms = ((tg1 - tg0) / b_runs) * 1000
+    io.write(string.format("Benchmark (1072x1448 BB8, graph grid %d items): %.3f ms / page\n", #g_bench, g_ms))
+    check(g_ms < 10, "F7: graph grid draw under 10ms")
+    cfg.grid_pattern = "rules"
 end
 
 io.write(string.format("Results: %d passed, %d failed\n", passed, failed))

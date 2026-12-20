@@ -851,4 +851,105 @@ function LinesLayout.computeAlternateBands(cols, horiz_lines, step_y, cfg, scale
     return items
 end
 
+--- Apply grid pattern (F7: "rules" | "graph" | "dot_grid") to horizontal rules.
+-- Disabled in "per_line" mode (returns horiz_lines untouched).
+function LinesLayout.applyGridPattern(cols, horiz_lines, step_y, cfg, scale)
+    if not cfg or not horiz_lines or #horiz_lines == 0 then
+        return horiz_lines or {}
+    end
+    local pat = cfg.grid_pattern or "rules"
+    if pat == "rules" or cfg.line_mode == "per_line" then
+        return horiz_lines
+    end
+    scale = scale or 1.0
+    local step = max(10, step_y or 24)
+    local thick = (cfg.line_thickness == 2) and 2 or 1
+    local dot_size = max(2, floor(thick * 1.5 * max(1.0, scale) + 0.5))
+
+    local by_col = {}
+    for c = 1, #cols do by_col[c] = {} end
+    for i = 1, #horiz_lines do
+        local seg = horiz_lines[i]
+        local cx = (seg.x0 + seg.x1) * 0.5
+        for c = 1, #cols do
+            local col = cols[c]
+            if cx >= col.x0 and cx < col.x1 then
+                local list = by_col[c]
+                list[#list + 1] = seg
+                break
+            end
+        end
+    end
+
+    local items = {}
+    if pat == "graph" then
+        for i = 1, #horiz_lines do
+            items[#items + 1] = horiz_lines[i]
+        end
+        for c = 1, #cols do
+            local col = cols[c]
+            local list = by_col[c]
+            if #list > 0 then
+                local lx0, lx1 = computeLineSpan(col, cfg, scale)
+                local min_y, max_y = list[1].y, list[1].y
+                for i = 2, #list do
+                    if list[i].y < min_y then min_y = list[i].y end
+                    if list[i].y > max_y then max_y = list[i].y end
+                end
+                local k_start = ceil((lx0 - col.text_x0) / step)
+                local x = col.text_x0 + k_start * step
+                while x <= lx1 + 0.001 do
+                    local ix = floor(x + 0.5)
+                    if ix >= lx0 and ix <= lx1 then
+                        items[#items + 1] = {
+                            kind = "v",
+                            x = ix,
+                            y0 = min_y,
+                            y1 = max_y,
+                            role = "rule",
+                            style = cfg.line_style,
+                            col = c,
+                        }
+                    end
+                    x = x + step
+                end
+            end
+        end
+        return items
+    end
+
+    -- "dot_grid": dots at every intersection of rule Ys and vertical grid Xs
+    for c = 1, #cols do
+        local col = cols[c]
+        local list = by_col[c]
+        if #list > 0 then
+            local lx0, lx1 = computeLineSpan(col, cfg, scale)
+            local xs = {}
+            local k_start = ceil((lx0 - col.text_x0) / step)
+            local x = col.text_x0 + k_start * step
+            while x <= lx1 + 0.001 do
+                local ix = floor(x + 0.5)
+                if ix >= lx0 and ix <= lx1 then
+                    xs[#xs + 1] = ix
+                end
+                x = x + step
+            end
+            for i = 1, #list do
+                local iy = list[i].y
+                for j = 1, #xs do
+                    items[#items + 1] = {
+                        kind = "dot",
+                        x = xs[j],
+                        y = iy,
+                        size = dot_size,
+                        role = "rule",
+                        col = c,
+                    }
+                end
+            end
+        end
+    end
+    return items
+end
+
 return LinesLayout

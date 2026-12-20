@@ -17,6 +17,7 @@ local LinesConfig = {}
 
 LinesConfig.LINE_MODES = { "uniform", "per_line", "hybrid" }
 LinesConfig.LINE_STYLES = { "solid", "dotted", "dashed", "double" }
+LinesConfig.GRID_PATTERNS = { "rules", "graph", "dot_grid" }
 LinesConfig.LINE_REACHES = { "screen_inset", "text_width", "line_length", "edge_to_edge" }
 LinesConfig.UNIFORM_ANCHORS = { "per_page", "fixed" }
 LinesConfig.FOOTER_MODES = { "above_footer", "behind_footer" }
@@ -33,6 +34,8 @@ LinesConfig.PRESET_ORDER = {
     "dotted_notebook",
     "dashed_guide",
     "bold_lines",
+    "graph_paper",
+    "dot_journal",
 }
 
 LinesConfig.DEFAULTS = {
@@ -40,8 +43,9 @@ LinesConfig.DEFAULTS = {
     preset = "classic_ruled",
 
     -- Ruled lines
-    line_mode = "uniform",          -- "uniform" | "per_line"
-    line_style = "solid",           -- "solid" | "dotted" | "dashed"
+    line_mode = "uniform",          -- "uniform" | "per_line" | "hybrid"
+    line_style = "solid",           -- "solid" | "dotted" | "dashed" | "double"
+    grid_pattern = "rules",         -- "rules" | "graph" | "dot_grid" (uniform/hybrid only)
     line_reach = "screen_inset",    -- "screen_inset" | "text_width" | "edge_to_edge"
     line_inset = 24,                -- scaled px from left/right screen edge ("screen_inset")
     line_v_inset = 18,              -- scaled px top/bottom margin for uniform grid
@@ -79,6 +83,7 @@ LinesConfig.DEFAULTS = {
 LinesConfig.PRESET_KEYS = {
     "line_mode",
     "line_style",
+    "grid_pattern",
     "line_reach",
     "line_inset",
     "line_thickness",
@@ -104,6 +109,7 @@ LinesConfig.LAYOUT_KEYS = {
     two_page_mode = true,
     footer_mode = true,
     line_mode = true,
+    grid_pattern = true,
     uniform_anchor = true,
     body_text_only = true,
 }
@@ -112,6 +118,7 @@ LinesConfig.PRESETS = {
     classic_ruled = {
         line_mode = "uniform",
         line_style = "solid",
+        grid_pattern = "rules",
         line_reach = "screen_inset",
         line_inset = 24,
         line_thickness = 1,
@@ -121,6 +128,7 @@ LinesConfig.PRESETS = {
     notebook_page = {
         line_mode = "hybrid",
         line_style = "solid",
+        grid_pattern = "rules",
         line_reach = "screen_inset",
         line_inset = 24,
         line_thickness = 1,
@@ -130,6 +138,7 @@ LinesConfig.PRESETS = {
     text_tracker = {
         line_mode = "per_line",
         line_style = "solid",
+        grid_pattern = "rules",
         line_reach = "text_width",
         line_thickness = 1,
         line_darkness = 25,
@@ -138,6 +147,7 @@ LinesConfig.PRESETS = {
     dotted_notebook = {
         line_mode = "uniform",
         line_style = "dotted",
+        grid_pattern = "rules",
         line_reach = "screen_inset",
         line_inset = 24,
         line_thickness = 1,
@@ -147,6 +157,7 @@ LinesConfig.PRESETS = {
     dashed_guide = {
         line_mode = "per_line",
         line_style = "dashed",
+        grid_pattern = "rules",
         line_reach = "text_width",
         line_thickness = 1,
         line_darkness = 28,
@@ -155,10 +166,31 @@ LinesConfig.PRESETS = {
     bold_lines = {
         line_mode = "uniform",
         line_style = "solid",
+        grid_pattern = "rules",
         line_reach = "screen_inset",
         line_inset = 20,
         line_thickness = 2,
         line_darkness = 45,
+        line_tint = "neutral",
+    },
+    graph_paper = {
+        line_mode = "uniform",
+        line_style = "solid",
+        grid_pattern = "graph",
+        line_reach = "screen_inset",
+        line_inset = 24,
+        line_thickness = 1,
+        line_darkness = 20,
+        line_tint = "notebook_blue",
+    },
+    dot_journal = {
+        line_mode = "uniform",
+        line_style = "solid",
+        grid_pattern = "dot_grid",
+        line_reach = "screen_inset",
+        line_inset = 24,
+        line_thickness = 1,
+        line_darkness = 35,
         line_tint = "neutral",
     },
 }
@@ -174,6 +206,7 @@ end
 local VALID_SETS = {
     line_mode = makeSet(LinesConfig.LINE_MODES),
     line_style = makeSet(LinesConfig.LINE_STYLES),
+    grid_pattern = makeSet(LinesConfig.GRID_PATTERNS),
     line_reach = makeSet(LinesConfig.LINE_REACHES),
     uniform_anchor = makeSet(LinesConfig.UNIFORM_ANCHORS),
     footer_mode = makeSet(LinesConfig.FOOTER_MODES),

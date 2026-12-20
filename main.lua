@@ -41,6 +41,8 @@ local PRESET_LABELS = {
     dotted_notebook = _("Dotted notebook"),
     dashed_guide = _("Dashed guide"),
     bold_lines = _("Bold ruled"),
+    graph_paper = _("Graph paper"),
+    dot_journal = _("Dot journal"),
 }
 
 local LINE_MODE_LABELS = {
@@ -54,6 +56,12 @@ local LINE_STYLE_LABELS = {
     dotted = _("Dotted"),
     dashed = _("Dashed"),
     double = _("Double"),
+}
+
+local GRID_PATTERN_LABELS = {
+    rules = _("Horizontal rules"),
+    graph = _("Graph paper"),
+    dot_grid = _("Dot grid"),
 }
 
 local LINE_REACH_LABELS = {
@@ -709,8 +717,9 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     for i = 1, #band_items do
         items[#items + 1] = band_items[i]
     end
-    for i = 1, #lines do
-        items[#items + 1] = lines[i]
+    local rule_items = LinesLayout.applyGridPattern(cols, lines, step_est, self.cfg, metrics.scale)
+    for i = 1, #rule_items do
+        items[#items + 1] = rule_items[i]
     end
     local margin_items = LinesLayout.computeMarginRules(cols, lines, self.cfg, metrics.scale)
     for i = 1, #margin_items do
@@ -1405,6 +1414,18 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 end,
                 sub_item_table = self:_makeRadioItems(
                     "line_style", LinesConfig.LINE_STYLES, LINE_STYLE_LABELS
+                ),
+            },
+            {
+                text_func = function()
+                    return self:_markOverride(
+                        T(_("Grid pattern: %1"), GRID_PATTERN_LABELS[self.cfg.grid_pattern] or self.cfg.grid_pattern),
+                        "grid_pattern"
+                    )
+                end,
+                enabled_func = function() return self.cfg.line_mode ~= "per_line" end,
+                sub_item_table = self:_makeRadioItems(
+                    "grid_pattern", LinesConfig.GRID_PATTERNS, GRID_PATTERN_LABELS
                 ),
             },
             {
