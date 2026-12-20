@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Add GitHub Actions test workflow (`luajit` syntax check, `luacheck`, unit tests), `.luacheckrc`, release version/changelog validation, and cross-platform preview font lookup.
+
 ## [0.1.0] - 2026-12-20
 
 - Initial release of Between the Lines (`betweenthelines.koplugin`).

@@ -1,0 +1,31 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LuaJIT and luacheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit lua-check
+
+      - name: Syntax check all tracked Lua files
+        run: |
+          git ls-files '*.lua' | while IFS= read -r f; do
+            luajit -e 'assert(loadfile(arg[1]))' "$f"
+            echo "OK: $f"
+          done
+
+      - name: Run luacheck
+        run: luacheck .
+
+      - name: Run LuaJIT unit tests
+        run: luajit tests/test_betweenthelines.lua
