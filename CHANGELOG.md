@@ -6,6 +6,7 @@
 - Centralize option updates through `BetweenTheLines:setOption` with explicit `PRESET_KEYS` and `LAYOUT_KEYS`.
 - Move page drawing into a `ReaderView` view module with a thin `paintTo` wrapper for Kaleido dithering, switch text-box extraction to the public `doc:getTextFromPositions` API, drop stale `view.img_coverage` fallback, and add `ui/time` debug timing logs.
 - Key line cache on column layout (`_computeLayoutKey`) and unify layout resets in `_resetForLayout` (fixes two-page split/continuous cache collisions).
+- Collect book-wide line spacing in a histogram across body-height lines, ignoring short/irregular pages and freezing after 12 samples (B4).
 
 ## [0.1.0] - 2026-12-20
 

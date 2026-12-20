@@ -23,6 +23,10 @@ local sort = table.sort
 
 local LinesLayout = {}
 
+LinesLayout.MIN_RHYTHM_SAMPLES = 12
+LinesLayout.MIN_ACTIVE_SAMPLES = 3
+LinesLayout.MIN_BODY_LINES_FOR_CALIBRATION = 3
+
 --- Compute page column rectangles (1 column normally, or 2 in two-page split mode).
 function LinesLayout.computeColumns(params)
     local screen_w = floor(params.screen_w or 0)
@@ -176,63 +180,234 @@ local function estimateBaselineY(box)
     return box.y1 - h * BASELINE_UP_RATIO
 end
 
+--- Find the peak 3-px bin `(v-1, v, v+1)` in an integer histogram.
+local function findHistogramPeak(hist)
+    local best_v, best_score = nil, -1
+    for v, count in pairs(hist) do
+        local score = count + (hist[v - 1] or 0) + (hist[v + 1] or 0)
+        if score > best_score or (score == best_score and v < (best_v or 1e9)) then
+            best_score = score
+            best_v = v
+        end
+    end
+    if not best_v then
+        return nil, 0, 0
+    end
+    local sum_v, n_v = 0, 0
+    for dv = -1, 1 do
+        local c = hist[best_v + dv]
+        if c and c > 0 then
+            sum_v = sum_v + (best_v + dv) * c
+            n_v = n_v + c
+        end
+    end
+    if n_v == 0 then
+        return nil, 0, 0
+    end
+    return sum_v / n_v, best_v, n_v
+end
+
+--- Estimate modal line box height from a list of clustered lines.
+function LinesLayout.estimateModalHeight(clustered_lines)
+    if type(clustered_lines) ~= "table" or #clustered_lines == 0 then
+        return nil
+    end
+    local h_hist = {}
+    for i = 1, #clustered_lines do
+        local h = floor((clustered_lines[i].y1 - clustered_lines[i].y0) + 0.5)
+        if h >= 4 then
+            h_hist[h] = (h_hist[h] or 0) + 1
+        end
+    end
+    local avg_h = findHistogramPeak(h_hist)
+    return avg_h
+end
+
+--- Filter clustered lines to those matching body line height `modal_h`.
+function LinesLayout.filterBodyLines(clustered_lines, modal_h)
+    if type(clustered_lines) ~= "table" or #clustered_lines == 0 then
+        return {}, modal_h
+    end
+    local mh = modal_h or LinesLayout.estimateModalHeight(clustered_lines)
+    if not mh then
+        return clustered_lines, nil
+    end
+    local tol = max(2, 0.15 * mh)
+    local out = {}
+    for i = 1, #clustered_lines do
+        local b = clustered_lines[i]
+        local h = b.y1 - b.y0
+        if abs(h - mh) <= tol then
+            out[#out + 1] = b
+        end
+    end
+    return out, mh
+end
+
 --- Measure modal vertical line step and anchor baseline Y from clustered lines.
-function LinesLayout.measureLineRhythm(clustered_lines, fallback_step)
+-- Uses body-height lines only and picks the anchor from the longest contiguous
+-- run spaced at the modal step (within ±1 px).
+-- Returns: step_y, anchor_y, run_length, modal_h
+function LinesLayout.measureLineRhythm(clustered_lines, fallback_step, known_modal_h)
     if type(clustered_lines) ~= "table" or #clustered_lines < 2 then
-        return nil, nil
+        return nil, nil, 0, known_modal_h
+    end
+
+    local body_lines, modal_h = LinesLayout.filterBodyLines(clustered_lines, known_modal_h)
+    if #body_lines < 2 then
+        return nil, nil, 0, modal_h
     end
 
     local min_step = max(8, floor((fallback_step or 20) * 0.55))
     local max_step = max(min_step + 8, ceil((fallback_step or 20) * 1.65))
     local hist = {}
-    local samples = {}
+    local baselines = {}
+    for i = 1, #body_lines do
+        baselines[i] = estimateBaselineY(body_lines[i])
+    end
 
-    for i = 2, #clustered_lines do
-        local prev = clustered_lines[i - 1]
-        local cur = clustered_lines[i]
-        local prev_b = estimateBaselineY(prev)
-        local cur_b = estimateBaselineY(cur)
-        local dy = floor(cur_b - prev_b + 0.5)
+    local total_gaps = 0
+    for i = 2, #body_lines do
+        local dy = floor(baselines[i] - baselines[i - 1] + 0.5)
         if dy >= min_step and dy <= max_step then
             hist[dy] = (hist[dy] or 0) + 1
-            samples[#samples + 1] = { dy = dy, y1 = cur_b, prev_y1 = prev_b }
+            total_gaps = total_gaps + 1
         end
     end
 
-    if #samples == 0 then
-        return nil, nil
+    if total_gaps == 0 then
+        return nil, nil, 0, modal_h
     end
 
-    local best_dy, best_score = nil, -1
-    for dy, count in pairs(hist) do
-        local score = count + (hist[dy - 1] or 0) + (hist[dy + 1] or 0)
-        if score > best_score or (score == best_score and dy < (best_dy or 1e9)) then
-            best_score = score
-            best_dy = dy
+    local step_y, best_dy = findHistogramPeak(hist)
+    if not step_y or not best_dy then
+        return nil, nil, 0, modal_h
+    end
+
+    -- Find the longest contiguous run of body lines matching best_dy ± 1 px
+    local best_run_len = 0
+    local best_run_anchor = nil
+    local cur_run_len = 1
+    local cur_run_anchor = baselines[1]
+    for i = 2, #body_lines do
+        local dy = floor(baselines[i] - baselines[i - 1] + 0.5)
+        if abs(dy - best_dy) <= 1 then
+            cur_run_len = cur_run_len + 1
+        else
+            if cur_run_len > best_run_len then
+                best_run_len = cur_run_len
+                best_run_anchor = cur_run_anchor
+            end
+            cur_run_len = 1
+            cur_run_anchor = baselines[i]
         end
     end
-
-    if not best_dy then
-        return nil, nil
+    if cur_run_len > best_run_len then
+        best_run_len = cur_run_len
+        best_run_anchor = cur_run_anchor
     end
 
-    local sum_dy, n_dy = 0, 0
-    local anchor_y = nil
-    for i = 1, #samples do
-        local s = samples[i]
-        if abs(s.dy - best_dy) <= 1 then
-            sum_dy = sum_dy + s.dy
-            n_dy = n_dy + 1
-            if not anchor_y then
-                anchor_y = s.prev_y1
+    if best_run_len < 2 then
+        return nil, nil, 0, modal_h
+    end
+    return step_y, best_run_anchor, best_run_len, modal_h
+end
+
+--- Create a fresh book-wide rhythm accumulator.
+function LinesLayout.newBookRhythm()
+    return {
+        step_y = nil,
+        anchor_y = nil,
+        modal_h = nil,
+        samples = 0,
+        frozen = false,
+        step_hist = {},
+        height_hist = {},
+        page_seen = {},
+    }
+end
+
+--- Feed a page's clustered columns into the book-wide rhythm histogram (B4).
+-- Ignores pages with fewer than 3 body lines or irregular TOC-like spacing so
+-- short/TOC pages cannot skew the book-wide line step. Freezes once
+-- MIN_RHYTHM_SAMPLES (12) samples are collected.
+function LinesLayout.updateBookRhythm(book, page_key, clustered_by_col, fallback_step)
+    book = book or LinesLayout.newBookRhythm()
+    if book.frozen or type(clustered_by_col) ~= "table" then
+        return book
+    end
+    if page_key and book.page_seen[page_key] then
+        return book
+    end
+
+    local min_step = max(8, floor((fallback_step or 20) * 0.55))
+    local max_step = max(min_step + 8, ceil((fallback_step or 20) * 1.65))
+    local added_any = false
+
+    for c = 1, #clustered_by_col do
+        local col_lines = clustered_by_col[c]
+        if type(col_lines) == "table" and #col_lines >= LinesLayout.MIN_BODY_LINES_FOR_CALIBRATION then
+            local body_lines = LinesLayout.filterBodyLines(col_lines, book.modal_h)
+            if #body_lines >= LinesLayout.MIN_BODY_LINES_FOR_CALIBRATION then
+                local page_hist = {}
+                local page_gaps = {}
+                for i = 2, #body_lines do
+                    local dy = floor(estimateBaselineY(body_lines[i]) - estimateBaselineY(body_lines[i - 1]) + 0.5)
+                    if dy >= min_step and dy <= max_step then
+                        page_hist[dy] = (page_hist[dy] or 0) + 1
+                        page_gaps[#page_gaps + 1] = dy
+                    end
+                end
+                local p_step, p_best_dy, p_peak_n = findHistogramPeak(page_hist)
+                -- Require a consistent dominant spacing on the page (>=2 matching gaps
+                -- and at least half of consecutive gaps agreeing) to reject irregular TOCs.
+                if p_step and p_peak_n >= 2 and p_peak_n * 2 >= #page_gaps then
+                    for i = 1, #page_gaps do
+                        local dy = page_gaps[i]
+                        if abs(dy - p_best_dy) <= 1 then
+                            book.step_hist[dy] = (book.step_hist[dy] or 0) + 1
+                            book.samples = book.samples + 1
+                            added_any = true
+                        end
+                    end
+                    for i = 1, #body_lines do
+                        local h = floor((body_lines[i].y1 - body_lines[i].y0) + 0.5)
+                        if h >= 4 then
+                            book.height_hist[h] = (book.height_hist[h] or 0) + 1
+                        end
+                    end
+                    if not book.anchor_y then
+                        local _, anch = LinesLayout.measureLineRhythm(body_lines, fallback_step, book.modal_h)
+                        if anch then
+                            book.anchor_y = anch
+                        end
+                    end
+                end
             end
         end
     end
 
-    if n_dy == 0 then
-        return nil, nil
+    if page_key and added_any then
+        book.page_seen[page_key] = true
     end
-    return sum_dy / n_dy, anchor_y
+
+    if added_any then
+        local mh = findHistogramPeak(book.height_hist)
+        if mh then
+            book.modal_h = mh
+        end
+        if book.samples >= LinesLayout.MIN_ACTIVE_SAMPLES then
+            local sy = findHistogramPeak(book.step_hist)
+            if sy then
+                book.step_y = sy
+            end
+        end
+        if book.samples >= LinesLayout.MIN_RHYTHM_SAMPLES then
+            book.frozen = true
+        end
+    end
+
+    return book
 end
 
 --- Compute horizontal `[lx0, lx1]` span for ruled lines inside a column.
@@ -302,12 +477,12 @@ function LinesLayout.computeRuledLines(params)
         return lines, updated_rhythm
     end
 
-    -- "uniform" grid mode: calibrate to actual body line rhythm when available,
-    -- then tile evenly from top to bottom inside each column.
+    -- "uniform" grid mode: use book-wide rhythm step (frozen after 12 samples),
+    -- falling back to single-page measurement or font-size estimate.
     local step_y = updated_rhythm and updated_rhythm.step_y or nil
     local anchor_y = updated_rhythm and updated_rhythm.anchor_y or nil
 
-    if clustered_by_col then
+    if not step_y and clustered_by_col and not (updated_rhythm and updated_rhythm.step_hist) then
         for c = 1, #cols do
             local m_step, m_anchor = LinesLayout.measureLineRhythm(clustered_by_col[c], fallback_step)
             if m_step and m_anchor then

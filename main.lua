@@ -476,21 +476,26 @@ function BetweenTheLines:_resetForLayout(layout_key)
     self._line_cache_order = {}
 end
 
+function BetweenTheLines:_getPageKey(view)
+    local doc = self.ui and self.ui.document
+    if not doc then
+        return "p:0"
+    end
+    if view.view_mode == "scroll" then
+        local pos = doc.getCurrentPos and doc:getCurrentPos() or 0
+        return "pos:" .. tostring(pos)
+    end
+    local page = doc.getCurrentPage and doc:getCurrentPage() or 0
+    return "p:" .. tostring(page)
+end
+
 function BetweenTheLines:_getClusteredLines(view, metrics, cols)
     local doc = self.ui and self.ui.document
     if not doc or type(doc.getTextFromPositions) ~= "function" then
         return nil
     end
 
-    local is_scroll = (view.view_mode == "scroll")
-    local page_key
-    if is_scroll then
-        local pos = doc.getCurrentPos and doc:getCurrentPos() or 0
-        page_key = "pos:" .. tostring(pos)
-    else
-        local page = doc.getCurrentPage and doc:getCurrentPage() or 0
-        page_key = "p:" .. tostring(page)
-    end
+    local page_key = self:_getPageKey(view)
 
     local cached = self._line_cache[page_key]
     if cached ~= nil then
@@ -575,12 +580,20 @@ function BetweenTheLines:_compositeFullPage(view, bb)
 
     local t_ext0 = time.now()
     local clustered = nil
-    if self.cfg.line_mode == "per_line" or not self._rhythm_cache then
+    local need_rhythm = not (self._rhythm_cache and self._rhythm_cache.frozen)
+    if self.cfg.line_mode == "per_line" or need_rhythm then
         clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
 
-    local lines, updated_rhythm = LinesLayout.computeRuledLines({
+    local fallback_step = math.max(12, (metrics.font_size_px or (24 * metrics.scale)) * (metrics.line_spacing_pct / 100) * 1.18)
+    if clustered and need_rhythm then
+        self._rhythm_cache = LinesLayout.updateBookRhythm(
+            self._rhythm_cache, self:_getPageKey(view), clustered, fallback_step
+        )
+    end
+
+    local lines = LinesLayout.computeRuledLines({
         cols = cols,
         cfg = self.cfg,
         scale = metrics.scale,
@@ -589,9 +602,6 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         clustered_by_col = clustered,
         cached_rhythm = self._rhythm_cache,
     })
-    if updated_rhythm then
-        self._rhythm_cache = updated_rhythm
-    end
 
     if #lines == 0 then
         return

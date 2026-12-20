@@ -305,6 +305,34 @@ do
         if l_uni[i].y == expected_y then aligned = true end
     end
     check(aligned, "uniform grid aligns dead-on to anchor_y + v_offset")
+
+    -- B4: book-wide step_y requires >= 3 body lines per page, ignores irregular TOCs,
+    -- and freezes at MIN_RHYTHM_SAMPLES (12).
+    local br = LinesLayout.newBookRhythm()
+    local short_page = { { { x0 = 70, y0 = 100, x1 = 500, y1 = 120 }, { x0 = 70, y0 = 150, x1 = 500, y1 = 170 } } }
+    LinesLayout.updateBookRhythm(br, "p:1", short_page, 34)
+    checkEq(br.samples, 0, "B4: 2-line page is ignored for calibration")
+    checkEq(br.step_y, nil, "B4: step_y stays nil after 2-line page")
+
+    -- Irregular TOC-like page (gaps 22, 31, 44, 52: no consistent peak >= 2)
+    local toc_page = { {
+        { x0 = 70, y0 = 100, x1 = 500, y1 = 120 },
+        { x0 = 70, y0 = 122, x1 = 500, y1 = 142 },
+        { x0 = 70, y0 = 153, x1 = 500, y1 = 173 },
+        { x0 = 70, y0 = 197, x1 = 500, y1 = 217 },
+        { x0 = 70, y0 = 249, x1 = 500, y1 = 269 },
+    } }
+    LinesLayout.updateBookRhythm(br, "p:2", toc_page, 34)
+    checkEq(br.samples, 0, "B4: irregular TOC page does not pollute step histogram")
+
+    -- Normal page with 14 body lines at step 36
+    local normal_lines = {}
+    for i = 0, 13 do
+        normal_lines[#normal_lines + 1] = { x0 = 70, y0 = 100 + i * 36, x1 = 900, y1 = 126 + i * 36 }
+    end
+    LinesLayout.updateBookRhythm(br, "p:3", { normal_lines }, 34)
+    checkNear(br.step_y, 36, 0.2, "B4: normal page sets accurate step_y=36")
+    checkEq(br.frozen, true, "B4: rhythm freezes after >= 12 samples")
 end
 
 -- ============================================================================
