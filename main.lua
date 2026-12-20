@@ -438,7 +438,7 @@ function BetweenTheLines:_readPageMetrics(view, bb)
     }
 end
 
-function BetweenTheLines:_computeLayoutKey(metrics)
+function BetweenTheLines:_computeLayoutKey(metrics, cols)
     local doc = self.ui and self.ui.document
     local render_hash = ""
     if doc and doc.getDocumentRenderingHash then
@@ -451,25 +451,35 @@ function BetweenTheLines:_computeLayoutKey(metrics)
         if ok and type(c) == "number" then partial_cnt = c end
     end
     local m = metrics.margins
-    return table.concat({
+    local parts = {
         render_hash, partial_cnt,
         metrics.w, metrics.h, metrics.visible_pages,
         m.left, m.top, m.right, m.bottom,
         metrics.font_size_px or 0, metrics.line_spacing_pct,
-    }, "|")
+        cols and #cols or 0,
+    }
+    if cols then
+        for i = 1, #cols do
+            parts[#parts + 1] = cols[i].x0 .. ".." .. cols[i].x1
+        end
+    end
+    return table.concat(parts, "|")
 end
 
-function BetweenTheLines:_getClusteredLines(view, metrics, cols, layout_key)
+function BetweenTheLines:_resetForLayout(layout_key)
+    if self._rhythm_layout_key == layout_key then
+        return
+    end
+    self._rhythm_layout_key = layout_key
+    self._rhythm_cache = nil
+    self._line_cache = {}
+    self._line_cache_order = {}
+end
+
+function BetweenTheLines:_getClusteredLines(view, metrics, cols)
     local doc = self.ui and self.ui.document
     if not doc or type(doc.getTextFromPositions) ~= "function" then
         return nil
-    end
-
-    if self._rhythm_layout_key ~= layout_key then
-        self._rhythm_layout_key = layout_key
-        self._rhythm_cache = nil
-        self._line_cache = {}
-        self._line_cache_order = {}
     end
 
     local is_scroll = (view.view_mode == "scroll")
@@ -560,18 +570,13 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         return
     end
 
-    local layout_key = self:_computeLayoutKey(metrics)
-    if self._rhythm_layout_key ~= layout_key then
-        self._rhythm_layout_key = layout_key
-        self._rhythm_cache = nil
-        self._line_cache = {}
-        self._line_cache_order = {}
-    end
+    local layout_key = self:_computeLayoutKey(metrics, cols)
+    self:_resetForLayout(layout_key)
 
     local t_ext0 = time.now()
     local clustered = nil
     if self.cfg.line_mode == "per_line" or not self._rhythm_cache then
-        clustered = self:_getClusteredLines(view, metrics, cols, layout_key)
+        clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
 

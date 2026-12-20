@@ -584,6 +584,40 @@ do
     checkEq(nm_bb:getPixel(100, expected_y0).a, 255, "night_mode_behavior=disable turns off lines in Night Mode")
     mock_night = false
 
+    -- B3: two-page per-line cache keyed on column layout (split <-> continuous)
+    local orig_vpc = mock_doc.getVisiblePageCount
+    local orig_gtp = mock_doc.getTextFromPositions
+    mock_doc.getVisiblePageCount = function() return 2 end
+    mock_doc.getTextFromPositions = function(_, pos0, pos1, _dnd)
+        local boxes = {}
+        if pos0.x < 200 then
+            boxes[#boxes + 1] = { x = 30, y = 60, w = 140, h = 16 }
+            boxes[#boxes + 1] = { x = 30, y = 84, w = 140, h = 16 }
+        end
+        if pos1.x >= 200 then
+            boxes[#boxes + 1] = { x = 230, y = 60, w = 140, h = 16 }
+            boxes[#boxes + 1] = { x = 230, y = 84, w = 140, h = 16 }
+        end
+        return { pos0 = "a", pos1 = "b", text = "two", sboxes = boxes }
+    end
+    plugin:setOption("line_mode", "per_line")
+    plugin:setOption("two_page_mode", "split")
+    local tp_bb1 = newMockBB(400, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(tp_bb1, 0, 0)
+    checkEq(#(plugin._last_lines or {}), 4, "B3 split two-page draws 2 lines per column (4 total)")
+    plugin:setOption("two_page_mode", "continuous")
+    local tp_bb2 = newMockBB(400, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(tp_bb2, 0, 0)
+    checkEq(#(plugin._last_lines or {}), 2, "B3 continuous two-page merges columns into 2 full-width lines")
+    check(plugin._last_lines[1].x1 > 200, "B3 continuous line spans across both pages")
+    plugin:setOption("two_page_mode", "split")
+    local tp_bb3 = newMockBB(400, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(tp_bb3, 0, 0)
+    checkEq(#(plugin._last_lines or {}), 4, "B3 switching back to split restores 4 per-column lines")
+    mock_doc.getVisiblePageCount = orig_vpc
+    mock_doc.getTextFromPositions = orig_gtp
+    plugin:setOption("line_mode", "uniform")
+
     -- setOption cache invalidation & preset tracking (Section 2.1)
     plugin:applyPreset("dotted_notebook")
     checkEq(plugin.cfg.preset, "dotted_notebook", "applyPreset keeps preset name")
