@@ -76,6 +76,7 @@ return function(H)
     local BetweenTheLines = require("main")
     local mock_img_cov = 0.0
     local mock_nested = false
+    local mock_page_links = {}
     local mock_footer = {
         getHeight = function() return 30 end,
         paintTo = function(_, bb)
@@ -125,6 +126,10 @@ return function(H)
         getDocumentRenderingHash = function() return "h1" end,
         getPartialRerenderingsCount = function() return 0 end,
         getDrawnImagesStatistics = function() return mock_img_cov > 0 and 1 or 0, mock_img_cov end,
+        getPageLinks = function(_, internal_only)
+            checkEq(internal_only, true, "F16: getPageLinks called with internal_links_only=true")
+            return mock_page_links
+        end,
         getTextFromPositions = function(_, _pos0, _pos1, do_not_draw)
             get_text_calls = get_text_calls + 1
             checkEq(do_not_draw, true, "getTextFromPositions passes do_not_draw_selection=true")
@@ -458,6 +463,29 @@ return function(H)
     plugin:onPageUpdate()
     checkEq(plugin._ruler_index, 1, "F9: normal page turn resets to 1")
     plugin:onBetweenTheLinesRulerToggle()
+
+    -- F16: hide_on_toc_pages live integration
+    mock_page_links = {
+        { section = "#ch1", segments = { { x0 = 40, x1 = 160, y0 = 60, y1 = 76 } } },
+        { section = "#ch2", segments = { { x0 = 40, x1 = 160, y0 = 84, y1 = 100 } } },
+        { section = "#ch3", segments = { { x0 = 40, x1 = 160, y0 = 108, y1 = 124 } } },
+    }
+    plugin:setOption("hide_on_toc_pages", false)
+    local toc_bb_off = H.newMockBB(200, 260, H.TYPE_BB8, 0, 0)
+    mock_view:paintTo(toc_bb_off, 0, 0)
+    check(plugin._last_lines ~= nil and #plugin._last_lines > 0, "F16 live: TOC page still draws when opt-in is off")
+    plugin:setOption("hide_on_toc_pages", true)
+    local toc_bb_on = H.newMockBB(200, 260, H.TYPE_BB8, 0, 0)
+    mock_view:paintTo(toc_bb_on, 0, 0)
+    checkEq(plugin._last_lines, nil, "F16 live: TOC page hidden when opt-in is on")
+    mock_page_links = {
+        { section = "#fn1", segments = { { x0 = 40, x1 = 60, y0 = 60, y1 = 76 } } },
+    }
+    local prose_bb = H.newMockBB(200, 260, H.TYPE_BB8, 0, 0)
+    mock_view:paintTo(prose_bb, 0, 0)
+    check(plugin._last_lines ~= nil and #plugin._last_lines > 0, "F16 live: normal page with 1 link still draws")
+    mock_page_links = {}
+    plugin:setOption("hide_on_toc_pages", false)
 
     -- Close teardown
     plugin:onCloseDocument()

@@ -1165,4 +1165,84 @@ function LinesLayout.computeRulerBand(cols, clustered_by_col, ruler_index, cfg, 
     }, idx, total
 end
 
+--- Detect whether a page column looks like a Table of Contents (F16).
+-- Counts distinct screen y-rows covered by internal links (`link.section`)
+-- within `col` and returns true when they cover at least `threshold` (default
+-- 60%) of the column's body lines.
+function LinesLayout.isTocLikeColumn(links, col, clustered_lines, modal_h, threshold)
+    threshold = threshold or 0.6
+    if type(links) ~= "table" or #links == 0
+        or type(clustered_lines) ~= "table" or #clustered_lines < 2
+    then
+        return false
+    end
+
+    local body_lines, page_mh = LinesLayout.filterBodyLines(clustered_lines, modal_h)
+    if #body_lines < 2 then
+        body_lines, page_mh = LinesLayout.filterBodyLines(clustered_lines, nil)
+    end
+    if #body_lines < 2 then
+        body_lines = clustered_lines
+    end
+    local total_lines = #body_lines
+    if total_lines < 2 then
+        return false
+    end
+
+    local row_tol = max(4, floor((page_mh or modal_h or 16) * 0.45))
+    local ys = {}
+
+    local function pushSpan(x0, x1, y0, y1)
+        if type(y0) ~= "number" then
+            return
+        end
+        y1 = (type(y1) == "number") and y1 or y0
+        local cy = (y0 + y1) * 0.5
+        if col then
+            if cy < col.y0 - 4 or cy > col.y1 + 4 then
+                return
+            end
+            if type(x0) == "number" and type(x1) == "number" then
+                local cx = (x0 + x1) * 0.5
+                if cx < col.x0 or cx > col.x1 then
+                    return
+                end
+            end
+        end
+        ys[#ys + 1] = cy
+    end
+
+    for i = 1, #links do
+        local link = links[i]
+        if type(link) == "table" and type(link.section) == "string" and link.section ~= "" then
+            if type(link.segments) == "table" and #link.segments > 0 then
+                for j = 1, #link.segments do
+                    local seg = link.segments[j]
+                    if type(seg) == "table" then
+                        pushSpan(seg.x0, seg.x1, seg.y0, seg.y1)
+                    end
+                end
+            else
+                pushSpan(link.start_x, link.end_x, link.start_y, link.end_y)
+            end
+        end
+    end
+
+    if #ys == 0 then
+        return false
+    end
+
+    sort(ys)
+    local distinct_rows = 1
+    local prev_y = ys[1]
+    for i = 2, #ys do
+        if ys[i] - prev_y > row_tol then
+            distinct_rows = distinct_rows + 1
+            prev_y = ys[i]
+        end
+    end
+
+    return distinct_rows >= 2 and (distinct_rows / total_lines) >= threshold
+end
+
 return LinesLayout

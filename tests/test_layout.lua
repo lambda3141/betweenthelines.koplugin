@@ -327,4 +327,48 @@ return function(H)
     checkEq(cut[2].x0, 110, "F15: right split starts after rect")
     checkEq(cut[3].y, 80, "F15: untouched line preserved")
     checkEq(cut[4].x, 150, "F15: dot outside rect kept")
+
+    -- F16: table-of-contents heuristic
+    local toc_col = { x0 = 0, x1 = 400, y0 = 20, y1 = 600 }
+    local toc_lines = {}
+    for i = 0, 9 do
+        toc_lines[#toc_lines + 1] = { x0 = 40, x1 = 360, y0 = 60 + i * 36, y1 = 82 + i * 36 }
+    end
+    local toc_links = {}
+    for i = 0, 6 do
+        toc_links[#toc_links + 1] = {
+            section = "#ch" .. i,
+            segments = { { x0 = 40, x1 = 240, y0 = 60 + i * 36, y1 = 82 + i * 36 } },
+        }
+    end
+    checkEq(LinesLayout.isTocLikeColumn(toc_links, toc_col, toc_lines, 22), true, "F16: 7/10 linked rows detected as TOC")
+
+    -- Multiple links on the same line count as a single y-row (footnotes on 2 lines != TOC)
+    local fn_links = {
+        { section = "#fn1", start_x = 80, end_x = 95, start_y = 65, end_y = 78 },
+        { section = "#fn2", start_x = 180, end_x = 195, start_y = 66, end_y = 79 },
+        { section = "#fn3", start_x = 280, end_x = 295, start_y = 65, end_y = 78 },
+        { section = "#fn4", start_x = 120, end_x = 135, start_y = 101, end_y = 114 },
+        { section = "#fn5", start_x = 220, end_x = 235, start_y = 102, end_y = 115 },
+        { section = "#fn6", start_x = 300, end_x = 315, start_y = 101, end_y = 114 },
+    }
+    checkEq(LinesLayout.isTocLikeColumn(fn_links, toc_col, toc_lines, 22), false, "F16: same-row links collapse to 2/10 rows")
+
+    -- External links (uri without section) and bogus off-screen links are ignored
+    local ext_links = {}
+    for i = 0, 8 do
+        ext_links[#ext_links + 1] = { uri = "https://example.com/" .. i, start_x = 40, end_x = 240, start_y = 60 + i * 36, end_y = 82 + i * 36 }
+    end
+    ext_links[#ext_links + 1] = { section = "#bad", start_x = 40, end_x = 240, start_y = 333511, end_y = 333530 }
+    checkEq(LinesLayout.isTocLikeColumn(ext_links, toc_col, toc_lines, 22), false, "F16: external and off-screen links ignored")
+
+    -- Two-page spread: left column TOC, right column prose
+    local left_col = { x0 = 0, x1 = 400, y0 = 20, y1 = 600 }
+    local right_col = { x0 = 400, x1 = 800, y0 = 20, y1 = 600 }
+    local right_lines = {}
+    for i = 0, 9 do
+        right_lines[#right_lines + 1] = { x0 = 440, x1 = 760, y0 = 60 + i * 36, y1 = 82 + i * 36 }
+    end
+    checkEq(LinesLayout.isTocLikeColumn(toc_links, left_col, toc_lines, 22), true, "F16: two-page left TOC column hidden")
+    checkEq(LinesLayout.isTocLikeColumn(toc_links, right_col, right_lines, 22), false, "F16: two-page right prose column kept")
 end

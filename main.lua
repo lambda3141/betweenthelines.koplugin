@@ -928,11 +928,37 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local need_measured_cols = (self.cfg.line_reach == "text_width" or self.cfg.margin_rule ~= "off")
         and (not self._measured_cols or #self._measured_cols < #cols)
     if self.cfg.line_mode == "per_line" or self.cfg.line_mode == "hybrid"
-        or self.cfg.ruler_enabled or need_rhythm or need_page_anchor or need_measured_cols
+        or self.cfg.ruler_enabled or self.cfg.hide_on_toc_pages
+        or need_rhythm or need_page_anchor or need_measured_cols
     then
         clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
+
+    -- F16: hide on link-heavy table-of-contents pages (opt-in; per-column in 2-page view)
+    if self.cfg.hide_on_toc_pages and clustered
+        and self.ui and self.ui.document and self.ui.document.getPageLinks
+    then
+        local ok_l, links = pcall(self.ui.document.getPageLinks, self.ui.document, true)
+        if ok_l and type(links) == "table" and #links > 0 then
+            local mh = self._rhythm_cache and self._rhythm_cache.modal_h or nil
+            local skipped_count = 0
+            for c = 1, #cols do
+                if not (skip_cols and skip_cols[c])
+                    and LinesLayout.isTocLikeColumn(links, cols[c], clustered[c], mh)
+                then
+                    skip_cols = skip_cols or {}
+                    skip_cols[c] = true
+                end
+                if skip_cols and skip_cols[c] then
+                    skipped_count = skipped_count + 1
+                end
+            end
+            if skipped_count == #cols then
+                return
+            end
+        end
+    end
 
     local current_pos = 0
     if self.ui and self.ui.document and self.ui.document.getCurrentPos then
@@ -1965,6 +1991,18 @@ function BetweenTheLines:addToMainMenu(menu_items)
             keep_menu_open = true,
             callback = function(touchmenu_instance)
                 self:setOption("hide_on_chapter_start", not self.cfg.hide_on_chapter_start, {
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                return self:_markOverride(_("Hide on table-of-contents pages"), "hide_on_toc_pages")
+            end,
+            checked_func = function() return self.cfg.hide_on_toc_pages end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:setOption("hide_on_toc_pages", not self.cfg.hide_on_toc_pages, {
                     touchmenu_instance = touchmenu_instance,
                 })
             end,

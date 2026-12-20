@@ -80,4 +80,9 @@ return function(H)
     checkEq(stale.preset, "custom", "F10: stale preset name falls back to custom")
     local kept = LinesConfig.normalize({ preset = "My Study" }, { ["My Study"] = true })
     checkEq(kept.preset, "My Study", "F10: valid user preset name preserved")
+
+    -- F16: hide_on_toc_pages defaults false and is a behavior key (not in PRESET_KEY_SET)
+    checkEq(LinesConfig.DEFAULTS.hide_on_toc_pages, false, "F16: hide_on_toc_pages default is false")
+    checkEq(LinesConfig.normalize({ hide_on_toc_pages = true }).hide_on_toc_pages, true, "F16: hide_on_toc_pages true preserved")
+    checkEq(LinesConfig.PRESET_KEY_SET.hide_on_toc_pages, nil, "F16: hide_on_toc_pages excluded from PRESET_KEY_SET")
 end
