@@ -181,6 +181,8 @@ local BetweenTheLines = WidgetContainer:extend{
     settings_file = DataStorage:getSettingsDir() .. "/betweenthelines.lua",
 }
 
+local active_plugin_instance = nil
+
 function BetweenTheLines:isCreDocument()
     return self.ui ~= nil
         and self.ui.rolling ~= nil
@@ -193,6 +195,7 @@ function BetweenTheLines:isEffectivelyEnabled()
 end
 
 function BetweenTheLines:init()
+    active_plugin_instance = self
     self.book_overrides = {}
     self.edit_scope = "global"
     self._line_cache = {}
@@ -623,6 +626,9 @@ end
 function BetweenTheLines:onCloseDocument()
     self:_removePaintHooks()
     self:invalidateCaches()
+    if active_plugin_instance == self then
+        active_plugin_instance = nil
+    end
 end
 
 function BetweenTheLines:_readPageMetrics(view, bb)
@@ -1031,6 +1037,24 @@ function BetweenTheLines:onDispatcherRegisterActions()
         title = _("Between the Lines: toggle on/off"),
         rolling = true,
     })
+    Dispatcher:registerAction("betweenthelines_set_preset", {
+        category = "string",
+        event = "BetweenTheLinesSetPreset",
+        title = _("Between the Lines: set preset"),
+        args_func = function()
+            if active_plugin_instance then
+                return active_plugin_instance:getAllPresetKeysAndLabels()
+            end
+            local keys, labels = {}, {}
+            for i = 1, #LinesConfig.PRESET_ORDER do
+                local k = LinesConfig.PRESET_ORDER[i]
+                keys[#keys + 1] = k
+                labels[#labels + 1] = PRESET_LABELS[k] or k
+            end
+            return keys, labels
+        end,
+        rolling = true,
+    })
     Dispatcher:registerAction("betweenthelines_cycle_preset", {
         category = "none",
         event = "BetweenTheLinesCyclePreset",
@@ -1047,6 +1071,36 @@ function BetweenTheLines:onDispatcherRegisterActions()
         category = "none",
         event = "BetweenTheLinesCycleLineMode",
         title = _("Between the Lines: cycle line mode"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_darker", {
+        category = "none",
+        event = "BetweenTheLinesDarker",
+        title = _("Between the Lines: darker lines"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_lighter", {
+        category = "none",
+        event = "BetweenTheLinesLighter",
+        title = _("Between the Lines: lighter lines"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_cycle_book_override", {
+        category = "none",
+        event = "BetweenTheLinesCycleBookOverride",
+        title = _("Between the Lines: cycle book override"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_toggle_footer_mode", {
+        category = "none",
+        event = "BetweenTheLinesToggleFooterMode",
+        title = _("Between the Lines: toggle status bar mode"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_cycle_grid_pattern", {
+        category = "none",
+        event = "BetweenTheLinesCycleGridPattern",
+        title = _("Between the Lines: cycle grid pattern"),
         rolling = true,
     })
 end
@@ -1091,6 +1145,18 @@ local function nextInList(list, cur)
     return list[1]
 end
 
+function BetweenTheLines:onBetweenTheLinesSetPreset(preset_name)
+    if not self:_requireCreForAction() then
+        return true
+    end
+    if self:applyPreset(preset_name, { refresh_type = "partial" }) then
+        Notification:notify(T(_("Between the Lines preset: %1"), PRESET_LABELS[preset_name] or preset_name))
+    else
+        Notification:notify(_("Between the Lines: preset not found"))
+    end
+    return true
+end
+
 function BetweenTheLines:onBetweenTheLinesCyclePreset()
     if not self:_requireCreForAction() then
         return true
@@ -1119,6 +1185,69 @@ function BetweenTheLines:onBetweenTheLinesCycleLineMode()
     local nxt = nextInList(LinesConfig.LINE_MODES, self.cfg.line_mode)
     self:setOption("line_mode", nxt, { refresh_type = "partial" })
     Notification:notify(T(_("Between the Lines mode: %1"), LINE_MODE_LABELS[nxt] or nxt))
+    return true
+end
+
+function BetweenTheLines:_stepDarkness(delta)
+    if not self:_requireCreForAction() then
+        return true
+    end
+    local use_night = isNightModeActive() and self.cfg.night_darkness_custom
+    local key = use_night and "night_line_darkness" or "line_darkness"
+    local bounds = LinesConfig.NUMERIC_BOUNDS[key]
+    local cur = self.cfg[key]
+    local nxt = math.max(bounds[1], math.min(bounds[2], cur + delta))
+    self:setOption(key, nxt, { refresh_type = "partial" })
+    Notification:notify(T(_("Between the Lines darkness: %1%"), self.cfg[key]))
+    return true
+end
+
+function BetweenTheLines:onBetweenTheLinesDarker()
+    return self:_stepDarkness(5)
+end
+
+function BetweenTheLines:onBetweenTheLinesLighter()
+    return self:_stepDarkness(-5)
+end
+
+function BetweenTheLines:onBetweenTheLinesCycleBookOverride()
+    if not self:_requireCreForAction() then
+        return true
+    end
+    local cur = self.book_overrides.enabled
+    if cur == nil then
+        self:setOption("enabled", true, { scope = "book", refresh_type = "partial" })
+        Notification:notify(_("Between the Lines: forced on for this book"))
+    elseif cur == true then
+        self:setOption("enabled", false, { scope = "book", refresh_type = "partial" })
+        Notification:notify(_("Between the Lines: forced off for this book"))
+    else
+        self.book_overrides.enabled = nil
+        self:_rebuildEffectiveConfig()
+        self:saveBookSettings()
+        self:requestRepaint("partial")
+        Notification:notify(_("Between the Lines: following global setting"))
+    end
+    return true
+end
+
+function BetweenTheLines:onBetweenTheLinesToggleFooterMode()
+    if not self:_requireCreForAction() then
+        return true
+    end
+    local nxt = (self.cfg.footer_mode == "above_footer") and "behind_footer" or "above_footer"
+    self:setOption("footer_mode", nxt, { refresh_type = "partial" })
+    Notification:notify(T(_("Between the Lines status bar: %1"), FOOTER_MODE_LABELS[nxt] or nxt))
+    return true
+end
+
+function BetweenTheLines:onBetweenTheLinesCycleGridPattern()
+    if not self:_requireCreForAction() then
+        return true
+    end
+    local nxt = nextInList(LinesConfig.GRID_PATTERNS, self.cfg.grid_pattern)
+    self:setOption("grid_pattern", nxt, { refresh_type = "partial" })
+    Notification:notify(T(_("Between the Lines pattern: %1"), GRID_PATTERN_LABELS[nxt] or nxt))
     return true
 end
 

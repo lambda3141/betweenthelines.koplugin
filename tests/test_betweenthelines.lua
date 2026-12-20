@@ -1273,6 +1273,62 @@ do
     local stale = LinesConfig.normalize({ preset = "Deleted Preset" }, {})
     checkEq(stale.preset, "custom", "F10: stale preset name falls back to custom")
 
+    -- F13: new Dispatcher actions (all rolling=true, set_preset args_func, handlers & notifications)
+    local f13_actions = {
+        "betweenthelines_toggle",
+        "betweenthelines_set_preset",
+        "betweenthelines_cycle_preset",
+        "betweenthelines_cycle_line_style",
+        "betweenthelines_cycle_line_mode",
+        "betweenthelines_darker",
+        "betweenthelines_lighter",
+        "betweenthelines_cycle_book_override",
+        "betweenthelines_toggle_footer_mode",
+        "betweenthelines_cycle_grid_pattern",
+    }
+    for _, act in ipairs(f13_actions) do
+        check(registered_actions[act] ~= nil, "F13: registers " .. act)
+        checkEq(registered_actions[act].rolling, true, "F13: " .. act .. " has rolling=true")
+    end
+    plugin:saveUserPreset("QuickPick")
+    local p_keys, p_labels = registered_actions["betweenthelines_set_preset"].args_func()
+    checkEq(#p_keys, #p_labels, "F13: set_preset args_func returns matching keys and labels")
+    local found_qp = false
+    for i = 1, #p_keys do if p_keys[i] == "QuickPick" then found_qp = true end end
+    check(found_qp, "F13: set_preset args_func includes user presets")
+    plugin:onBetweenTheLinesSetPreset("graph_paper")
+    checkEq(plugin.cfg.grid_pattern, "graph", "F13: SetPreset applies graph_paper")
+    plugin:deleteUserPreset("QuickPick")
+
+    plugin:setOption("line_darkness", 25)
+    plugin:onBetweenTheLinesDarker()
+    checkEq(plugin.cfg.line_darkness, 30, "F13: Darker increases darkness by 5")
+    check(last_notification:find("30%%") ~= nil, "F13: Darker notifies new value")
+    plugin:onBetweenTheLinesLighter()
+    checkEq(plugin.cfg.line_darkness, 25, "F13: Lighter decreases darkness by 5")
+
+    plugin:clearBookOverrides()
+    plugin:onBetweenTheLinesCycleBookOverride()
+    checkEq(plugin.book_overrides.enabled, true, "F13: cycle book override global -> on")
+    plugin:onBetweenTheLinesCycleBookOverride()
+    checkEq(plugin.book_overrides.enabled, false, "F13: cycle book override on -> off")
+    plugin:onBetweenTheLinesCycleBookOverride()
+    checkEq(plugin.book_overrides.enabled, nil, "F13: cycle book override off -> global")
+
+    plugin:setOption("footer_mode", "above_footer")
+    plugin:onBetweenTheLinesToggleFooterMode()
+    checkEq(plugin.cfg.footer_mode, "behind_footer", "F13: ToggleFooterMode flips to behind_footer")
+    plugin:onBetweenTheLinesToggleFooterMode()
+    checkEq(plugin.cfg.footer_mode, "above_footer", "F13: ToggleFooterMode flips back to above_footer")
+
+    plugin:setOption("grid_pattern", "rules")
+    plugin:onBetweenTheLinesCycleGridPattern()
+    checkEq(plugin.cfg.grid_pattern, "graph", "F13: CycleGridPattern rules -> graph")
+    plugin:onBetweenTheLinesCycleGridPattern()
+    checkEq(plugin.cfg.grid_pattern, "dot_grid", "F13: CycleGridPattern graph -> dot_grid")
+    plugin:onBetweenTheLinesCycleGridPattern()
+    checkEq(plugin.cfg.grid_pattern, "rules", "F13: CycleGridPattern dot_grid -> rules")
+
     plugin:onCloseDocument()
     checkEq(mock_view.view_modules["betweenthelines"], nil, "onCloseDocument removes view module")
     checkEq(plugin._orig_view_paintTo, nil, "onCloseDocument unhooks view.paintTo")
