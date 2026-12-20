@@ -952,4 +952,166 @@ function LinesLayout.applyGridPattern(cols, horiz_lines, step_y, cfg, scale)
     return items
 end
 
+--- Subtract a list of 1D intervals `cuts = {{a, b}, ...}` from `[s0, s1]`.
+local function subtract1D(s0, s1, cuts)
+    if #cuts == 0 then
+        return { { s0, s1 } }
+    end
+    sort(cuts, function(a, b) return a[1] < b[1] end)
+    local out = {}
+    local cur = s0
+    for i = 1, #cuts do
+        local c0, c1 = cuts[i][1], cuts[i][2]
+        if c1 >= cur and c0 <= s1 then
+            if c0 > cur then
+                out[#out + 1] = { cur, c0 - 1 }
+            end
+            if c1 + 1 > cur then
+                cur = c1 + 1
+            end
+            if cur > s1 then
+                break
+            end
+        end
+    end
+    if cur <= s1 then
+        out[#out + 1] = { cur, s1 }
+    end
+    return out
+end
+
+--- Cut out highlight rectangles from draw items (F15).
+-- Splits intersecting horizontal rules and vertical spans around each highlight
+-- rectangle, skips intersecting dots, and splits shaded bands horizontally.
+function LinesLayout.subtractHighlightRects(items, rects, rule_h)
+    if not items or #items == 0 or not rects or #rects == 0 then
+        return items or {}
+    end
+    local rh = max(1, floor(rule_h or 1))
+    local norm = {}
+    for i = 1, #rects do
+        local r = rects[i]
+        local rx0 = r.x or r.x0
+        local ry0 = r.y or r.y0
+        local rw = r.w or (r.x1 and rx0 and (r.x1 - rx0 + 1)) or 0
+        local rh_r = r.h or (r.y1 and ry0 and (r.y1 - ry0 + 1)) or 0
+        if rx0 and ry0 and rw > 0 and rh_r > 0 then
+            norm[#norm + 1] = {
+                x0 = floor(rx0),
+                y0 = floor(ry0),
+                x1 = floor(rx0 + rw - 1),
+                y1 = floor(ry0 + rh_r - 1),
+            }
+        end
+    end
+    if #norm == 0 then
+        return items
+    end
+
+    local out = {}
+    for i = 1, #items do
+        local it = items[i]
+        local kind = it.kind or "h"
+        if kind == "h" then
+            local iy0 = it.y
+            local iy1 = it.y + rh - 1
+            local cuts = {}
+            for j = 1, #norm do
+                local r = norm[j]
+                if iy1 >= r.y0 and iy0 <= r.y1 and it.x1 >= r.x0 and it.x0 <= r.x1 then
+                    cuts[#cuts + 1] = { r.x0, r.x1 }
+                end
+            end
+            if #cuts == 0 then
+                out[#out + 1] = it
+            else
+                local segs = subtract1D(it.x0, it.x1, cuts)
+                for s = 1, #segs do
+                    out[#out + 1] = {
+                        kind = "h",
+                        x0 = segs[s][1],
+                        x1 = segs[s][2],
+                        y = it.y,
+                        role = it.role,
+                        style = it.style,
+                        thickness = it.thickness,
+                        col = it.col,
+                    }
+                end
+            end
+        elseif kind == "v" then
+            local cuts = {}
+            for j = 1, #norm do
+                local r = norm[j]
+                if it.x >= r.x0 and it.x <= r.x1 and it.y1 >= r.y0 and it.y0 <= r.y1 then
+                    cuts[#cuts + 1] = { r.y0, r.y1 }
+                end
+            end
+            if #cuts == 0 then
+                out[#out + 1] = it
+            else
+                local segs = subtract1D(it.y0, it.y1, cuts)
+                for s = 1, #segs do
+                    out[#out + 1] = {
+                        kind = "v",
+                        x = it.x,
+                        y0 = segs[s][1],
+                        y1 = segs[s][2],
+                        role = it.role,
+                        style = it.style,
+                        thickness = it.thickness,
+                        col = it.col,
+                    }
+                end
+            end
+        elseif kind == "band" then
+            if it.role == "ruler" then
+                out[#out + 1] = it
+            else
+                local cuts = {}
+                for j = 1, #norm do
+                    local r = norm[j]
+                    if it.y1 >= r.y0 and it.y0 <= r.y1 and it.x1 >= r.x0 and it.x0 <= r.x1 then
+                        cuts[#cuts + 1] = { r.x0, r.x1 }
+                    end
+                end
+                if #cuts == 0 then
+                    out[#out + 1] = it
+                else
+                    local segs = subtract1D(it.x0, it.x1, cuts)
+                    for s = 1, #segs do
+                        out[#out + 1] = {
+                            kind = "band",
+                            x0 = segs[s][1],
+                            y0 = it.y0,
+                            x1 = segs[s][2],
+                            y1 = it.y1,
+                            role = it.role,
+                            col = it.col,
+                        }
+                    end
+                end
+            end
+        elseif kind == "dot" then
+            local half = floor(max(1, it.size or 2) / 2)
+            local hit = false
+            for j = 1, #norm do
+                local r = norm[j]
+                if it.x + half >= r.x0 and it.x - half <= r.x1
+                    and it.y + half >= r.y0 and it.y - half <= r.y1
+                then
+                    hit = true
+                    break
+                end
+            end
+            if not hit then
+                out[#out + 1] = it
+            end
+        else
+            out[#out + 1] = it
+        end
+    end
+    return out
+end
+
 return LinesLayout

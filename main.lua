@@ -147,6 +147,33 @@ local function isDragSelectionActive(ui)
     return false
 end
 
+local function collectHighlightRects(view)
+    local hl = view and view.highlight
+    if not hl then
+        return nil
+    end
+    local rects = {}
+    if view.highlight_visible ~= false and type(hl.visible_boxes) == "table" then
+        for i = 1, #hl.visible_boxes do
+            local entry = hl.visible_boxes[i]
+            local r = type(entry) == "table" and entry.rect or nil
+            if r then
+                rects[#rects + 1] = r
+            end
+        end
+    end
+    if type(hl.temp) == "table" then
+        for _, boxes in pairs(hl.temp) do
+            if type(boxes) == "table" then
+                for i = 1, #boxes do
+                    rects[#rects + 1] = boxes[i]
+                end
+            end
+        end
+    end
+    return #rects > 0 and rects or nil
+end
+
 local BetweenTheLines = WidgetContainer:extend{
     name = "betweenthelines",
     is_doc_only = true,
@@ -772,6 +799,14 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         items = filtered
     end
 
+    if self.cfg.hide_under_highlights then
+        local hl_rects = collectHighlightRects(view)
+        if hl_rects then
+            local rule_h = LinesRenderer.getRuleHeight(self.cfg, metrics.scale)
+            items = LinesLayout.subtractHighlightRects(items, hl_rects, rule_h)
+        end
+    end
+
     if #items == 0 then
         return
     end
@@ -1279,6 +1314,18 @@ function BetweenTheLines:addToMainMenu(menu_items)
             keep_menu_open = true,
             callback = function(touchmenu_instance)
                 self:setOption("hide_on_chapter_start", not self.cfg.hide_on_chapter_start, {
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                return self:_markOverride(_("Hide rules under highlights"), "hide_under_highlights")
+            end,
+            checked_func = function() return self.cfg.hide_under_highlights end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:setOption("hide_under_highlights", not self.cfg.hide_under_highlights, {
                     touchmenu_instance = touchmenu_instance,
                 })
             end,

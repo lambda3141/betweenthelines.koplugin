@@ -650,6 +650,25 @@ do
     checkEq(#pl_grid, #sample_rules, "F7: grid_pattern ignored in per_line mode")
     cfg.line_mode = "uniform"
     cfg.grid_pattern = "rules"
+
+    -- F15: hide rules, dots and bands under highlights
+    local hl_items = {
+        { kind = "h", x0 = 20, x1 = 180, y = 40 },
+        { kind = "h", x0 = 20, x1 = 180, y = 80 },
+        { kind = "dot", x = 80, y = 40, size = 2 },
+        { kind = "dot", x = 150, y = 40, size = 2 },
+    }
+    local hl_rects = { { x = 60, y = 30, w = 50, h = 20 } } -- covers x=60..109, y=30..49
+    local cut = LinesLayout.subtractHighlightRects(hl_items, hl_rects, 1)
+    checkEq(#cut, 4, "F15: y=40 split into 2 segs + untouched y=80 + 1 surviving dot")
+    checkEq(cut[1].x0, 20, "F15: left split starts at 20")
+    checkEq(cut[1].x1, 59, "F15: left split ends at rect.x0 - 1")
+    checkEq(cut[2].x0, 110, "F15: right split starts at rect.x1 + 1")
+    checkEq(cut[2].x1, 180, "F15: right split ends at 180")
+    checkEq(cut[3].y, 80, "F15: unhighlighted y=80 rule unchanged")
+    checkEq(cut[3].x0, 20, "F15: unhighlighted rule keeps full span")
+    checkEq(cut[4].kind, "dot", "F15: dot outside highlight survives")
+    checkEq(cut[4].x, 150, "F15: dot at x=80 inside highlight removed, x=150 kept")
 end
 
 -- ============================================================================
