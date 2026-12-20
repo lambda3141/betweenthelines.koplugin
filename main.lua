@@ -720,7 +720,7 @@ function BetweenTheLines:_readPageMetrics(view, bb)
 
     local img_coverage = 0
     if doc.getDrawnImagesStatistics then
-        local ok, _cnt, cov = pcall(doc.getDrawnImagesStatistics, doc)
+        local ok, _, cov = pcall(doc.getDrawnImagesStatistics, doc)
         if ok and type(cov) == "number" then
             img_coverage = cov
         end
@@ -1432,7 +1432,7 @@ end
 
 function BetweenTheLines:_makeRadioItems(key, order, labels, item_enabled_funcs)
     local items = {}
-    for _idx, val in ipairs(order) do
+    for _, val in ipairs(order) do
         local item = {
             text = labels[val] or val,
             radio = true,
@@ -1459,7 +1459,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
 
     local function buildPresetMenu()
         local items = {}
-        for _idx, pkey in ipairs(LinesConfig.PRESET_ORDER) do
+        for _, pkey in ipairs(LinesConfig.PRESET_ORDER) do
             items[#items + 1] = {
                 text = PRESET_LABELS[pkey] or pkey,
                 radio = true,
@@ -1481,7 +1481,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
             user_names[#user_names + 1] = name
         end
         table.sort(user_names)
-        for _idx, uname in ipairs(user_names) do
+        for _, uname in ipairs(user_names) do
             items[#items + 1] = {
                 text = uname,
                 radio = true,

@@ -7,9 +7,9 @@ return function(H)
     local registered_actions = {}
     local saved_files = {}
     local get_text_calls = 0
-    local last_notification = nil
-    local last_dirty_rect = nil
-    local last_event = nil
+    local last_notification
+    local last_dirty_rect
+    local last_event
 
     package.preload["datastorage"] = function() return { getSettingsDir = function() return "/tmp" end } end
     package.preload["device"] = function()
@@ -50,7 +50,7 @@ return function(H)
         return {
             setDirty = function(_, _widget, refresh)
                 if type(refresh) == "function" then
-                    local _mode, rect = refresh()
+                    local _, rect = refresh()
                     last_dirty_rect = rect
                 end
             end,

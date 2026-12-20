@@ -689,7 +689,7 @@ function LinesLayout.computeRuledLines(params)
         local need_fallback_step = (not step_y) and not (updated_rhythm and updated_rhythm.step_hist)
         for c = 1, #cols do
             if clustered_by_col[c] and (need_fallback_step or use_per_page_anchor) then
-                local m_step, m_anchor, _run, m_h = LinesLayout.measureLineRhythm(
+                local m_step, m_anchor, _, m_h = LinesLayout.measureLineRhythm(
                     clustered_by_col[c], step_y or fallback_step, modal_h
                 )
                 if m_anchor then

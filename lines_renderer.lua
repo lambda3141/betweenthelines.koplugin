@@ -303,7 +303,7 @@ function LinesRenderer.blendRect(bb, x0, y0, x1, y1, color)
         local cols = rx1 - rx0 + 1
         for _ = ry0, ry1 do
             local p = row_base
-            for _c = 1, cols do
+            for _ = 1, cols do
                 data[p] = lut[data[p]]
                 p = p + step_x
             end
@@ -326,7 +326,7 @@ function LinesRenderer.blendRect(bb, x0, y0, x1, y1, color)
         local cols = rx1 - rx0 + 1
         for _ = ry0, ry1 do
             local p = row_base
-            for _c = 1, cols do
+            for _ = 1, cols do
                 data[p] = lut_r[data[p]]
                 data[p + 1] = lut_g[data[p + 1]]
                 data[p + 2] = lut_b[data[p + 2]]
