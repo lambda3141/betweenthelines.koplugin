@@ -147,7 +147,7 @@ function BetweenTheLines:init()
     self._rhythm_cache = nil
     self._rhythm_layout_key = nil
     self._last_lines = nil
-    self._last_color = nil
+    self._last_colors = nil
     self._last_scale = 1.0
     self._needs_dither = false
     self._in_view_paint = false
@@ -316,7 +316,7 @@ function BetweenTheLines:invalidateCaches()
     self._rhythm_cache = nil
     self._rhythm_layout_key = nil
     self._last_lines = nil
-    self._last_color = nil
+    self._last_colors = nil
 end
 
 function BetweenTheLines:requestRepaint(refresh_type)
@@ -590,7 +590,7 @@ end
 
 function BetweenTheLines:_compositeFullPage(view, bb)
     self._last_lines = nil
-    self._last_color = nil
+    self._last_colors = nil
     self._needs_dither = false
 
     if not self:isEffectivelyEnabled() or not self:isCreDocument() or not bb then
@@ -679,16 +679,16 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     end
 
     local use_color = isColorScreen() and bb:isRGB()
-    local color = LinesConfig.resolveLineColor(self.cfg, is_night, use_color)
+    local colors = LinesConfig.resolveColors(self.cfg, is_night, use_color)
 
     self._last_lines = lines
-    self._last_color = color
+    self._last_colors = colors
     self._last_scale = metrics.scale
-    self._needs_dither = (color.is_color == true)
+    self._needs_dither = (colors.rule.is_color == true or colors.margin.is_color == true)
         and (Device ~= nil and Device.hasKaleidoWfm ~= nil and Device:hasKaleidoWfm() == true)
 
     local t_draw0 = time.now()
-    LinesRenderer.drawRuledLines(bb, lines, self.cfg, color, metrics.scale)
+    LinesRenderer.drawItems(bb, lines, colors, self.cfg, metrics.scale)
     local draw_ms = time.to_ms(time.now() - t_draw0)
 
     logger.dbg("BetweenTheLines: extract", extract_ms, "draw", draw_ms, "lines", #lines)
@@ -701,23 +701,18 @@ function BetweenTheLines:_compositeFooterStrip(footer, bb)
     if self.cfg.footer_mode ~= "behind_footer" then
         return
     end
-    if not self._last_lines or not self._last_color then
+    if not self._last_lines or not self._last_colors then
         return
     end
     local fh = footer.getHeight and footer:getHeight() or 0
     if fh <= 0 then
         return
     end
-    local y0 = math.max(0, bb:getHeight() - fh - 2)
-    local strip_lines = {}
-    for i = 1, #self._last_lines do
-        local seg = self._last_lines[i]
-        if seg.y + 2 >= y0 then
-            strip_lines[#strip_lines + 1] = seg
-        end
-    end
-    if #strip_lines > 0 then
-        LinesRenderer.drawRuledLines(bb, strip_lines, self.cfg, self._last_color, self._last_scale)
+    local bb_h = bb:getHeight()
+    local y0 = math.max(0, bb_h - fh - 2)
+    local strip_items = LinesRenderer.clipItems(self._last_lines, y0, bb_h - 1, 2)
+    if #strip_items > 0 then
+        LinesRenderer.drawItems(bb, strip_items, self._last_colors, self.cfg, self._last_scale)
     end
 end
 

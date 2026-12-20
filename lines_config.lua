@@ -241,11 +241,12 @@ function LinesConfig.applyPreset(cfg, preset_name)
     return cfg
 end
 
---- Resolve logical ruled-line color `{ r, g, b, g8, is_color }`.
-function LinesConfig.resolveLineColor(cfg, is_night, use_color)
-    local tint = use_color and cfg.line_tint or "neutral"
+--- Resolve a single role color `{ r, g, b, g8, is_color }` for a given darkness
+-- percentage (0..100) and tint name.
+function LinesConfig.resolveRoleColor(darkness_pct, tint_name, is_night, use_color)
+    local tint = use_color and tint_name or "neutral"
     local is_color = (tint ~= "neutral")
-    local pct = cfg.line_darkness / 100
+    local pct = (darkness_pct or 25) / 100
 
     local function makeColor(r, g, b)
         r, g, b = clampByte(r), clampByte(g), clampByte(b)
@@ -259,6 +260,8 @@ function LinesConfig.resolveLineColor(cfg, is_night, use_color)
             return makeColor(base * 0.84, base * 0.92, min(255, base * 1.06 + 14))
         elseif tint == "warm_sepia" then
             return makeColor(min(255, base * 1.04 + 6), base * 0.95, base * 0.82)
+        elseif tint == "red" then
+            return makeColor(min(255, base * 1.15 + 32), base * 0.72, base * 0.72)
         end
         return makeColor(base, base, base)
     end
@@ -270,8 +273,36 @@ function LinesConfig.resolveLineColor(cfg, is_night, use_color)
         return makeColor(255 - scr * 0.78, 255 - scr * 0.94, 255 - scr * 1.18)
     elseif tint == "warm_sepia" then
         return makeColor(255 - scr * 1.12, 255 - scr * 0.96, 255 - scr * 0.76)
+    elseif tint == "red" then
+        return makeColor(255 - scr * 1.30, 255 - scr * 0.72, 255 - scr * 0.72)
     end
     return makeColor(255 - scr, 255 - scr, 255 - scr)
+end
+
+--- Resolve logical ruled-line color `{ r, g, b, g8, is_color }`.
+function LinesConfig.resolveLineColor(cfg, is_night, use_color)
+    return LinesConfig.resolveRoleColor(cfg.line_darkness, cfg.line_tint, is_night, use_color)
+end
+
+--- Resolve role color table `{ rule, margin, band, ruler }` for drawItems().
+function LinesConfig.resolveColors(cfg, is_night, use_color)
+    local rule = LinesConfig.resolveRoleColor(cfg.line_darkness, cfg.line_tint, is_night, use_color)
+    local margin_tint = (cfg.margin_rule_tint == "red") and "red" or cfg.line_tint
+    local margin = LinesConfig.resolveRoleColor(
+        cfg.margin_rule_darkness or cfg.line_darkness, margin_tint, is_night, use_color
+    )
+    local band = LinesConfig.resolveRoleColor(
+        cfg.band_darkness or 8, cfg.line_tint, is_night, use_color
+    )
+    local ruler = LinesConfig.resolveRoleColor(
+        cfg.ruler_darkness or 12, cfg.line_tint, is_night, use_color
+    )
+    return {
+        rule = rule,
+        margin = margin,
+        band = band,
+        ruler = ruler,
+    }
 end
 
 return LinesConfig

@@ -11,6 +11,7 @@
 - Store uniform grid anchor in document coordinates (`anchor_doc_y`) so ruled lines track scrolling in continuous scroll mode (B1).
 - Scope Dispatcher actions to `rolling`, remove redundant event handlers, make the page line cache real LRU, and avoid duplicate per-column rhythm scans.
 - Add full per-book setting overrides (`betweenthelines_config`) with automatic legacy `betweenthelines_enabled` migration, scope selector, override markers, clear-overrides confirmation, and scope-aware toggle/PDF notifications.
+- Refactor `lines_renderer.lua` into multiply-blended drawing primitives (`blendHSpan`, `blendVSpan`, `blendRect`, `blendDot`, `drawItems`, `clipItems`) verified against a 192-case golden render matrix.
 
 ## [0.1.0] - 2026-12-20
 

@@ -498,6 +498,44 @@ do
             end
         end
     end
+
+    -- Section 6.0: primitives tests (blendVSpan across all 4 rotations, blendRect, blendDot, clipItems)
+    for _, btype in ipairs({ TYPE_BB8, TYPE_BBRGB24, TYPE_BBRGB32, TYPE_BB8A }) do
+        for rot = 0, 3 do
+            local vbb = newMockBB(64, 48, btype, rot, 0)
+            vbb:setPixel(12, 15, makeColor8(0))
+            LinesRenderer.blendVSpan(vbb, 12, 8, 40, day_c, nil)
+            checkEq(vbb:getPixel(12, 8):getColor8().a, day_c.g8, string.format("blendVSpan start b=%d r=%d", btype, rot))
+            checkEq(vbb:getPixel(12, 15):getColor8().a, 0, string.format("blendVSpan preserves ink b=%d r=%d", btype, rot))
+            checkEq(vbb:getPixel(12, 40):getColor8().a, day_c.g8, string.format("blendVSpan end b=%d r=%d", btype, rot))
+            checkEq(vbb:getPixel(11, 20):getColor8().a, 255, string.format("blendVSpan adjacent white b=%d r=%d", btype, rot))
+        end
+    end
+
+    local rbb = newMockBB(64, 48, TYPE_BB8, 0, 0)
+    rbb:setPixel(20, 20, makeColor8(0))
+    LinesRenderer.blendRect(rbb, 10, 10, 30, 30, day_c)
+    checkEq(rbb:getPixel(15, 15).a, day_c.g8, "blendRect paints interior")
+    checkEq(rbb:getPixel(20, 20).a, 0, "blendRect preserves black ink")
+    checkEq(rbb:getPixel(5, 5).a, 255, "blendRect leaves exterior untouched")
+
+    local dbb = newMockBB(64, 48, TYPE_BB8, 0, 0)
+    LinesRenderer.blendDot(dbb, 20, 20, 3, day_c)
+    checkEq(dbb:getPixel(20, 20).a, day_c.g8, "blendDot paints center")
+    checkEq(dbb:getPixel(19, 19).a, day_c.g8, "blendDot paints 3x3 top-left")
+    checkEq(dbb:getPixel(21, 21).a, day_c.g8, "blendDot paints 3x3 bottom-right")
+    checkEq(dbb:getPixel(18, 20).a, 255, "blendDot leaves outside white")
+
+    local clipped = LinesRenderer.clipItems({
+        { kind = "h", x0 = 0, x1 = 50, y = 10 },
+        { kind = "h", x0 = 0, x1 = 50, y = 40 },
+        { kind = "v", x = 5, y0 = 10, y1 = 45 },
+        { kind = "band", x0 = 0, y0 = 20, x1 = 50, y1 = 45 },
+        { kind = "dot", x = 10, y = 42, size = 2 },
+    }, 35, 48, 2)
+    checkEq(#clipped, 4, "clipItems keeps matching h, v, band, dot and drops out-of-strip h")
+    checkEq(clipped[2].y0, 35, "clipItems clamps v.y0 to strip top")
+    checkEq(clipped[3].y0, 35, "clipItems clamps band.y0 to strip top")
 end
 
 -- ============================================================================
