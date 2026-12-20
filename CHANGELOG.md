@@ -2,33 +2,30 @@
 
 ## [0.2.0] - 2026-12-21
 
-- Add GitHub Actions test workflow (`luajit` syntax check, `luacheck`, unit tests), `.luacheckrc`, release version/changelog validation, and cross-platform preview font lookup.
-- Centralize option updates through `BetweenTheLines:setOption` with explicit `PRESET_KEYS` and `LAYOUT_KEYS`.
-- Move page drawing into a `ReaderView` view module with a thin `paintTo` wrapper for Kaleido dithering, switch text-box extraction to the public `doc:getTextFromPositions` API, drop stale `view.img_coverage` fallback, and add `ui/time` debug timing logs.
-- Key line cache on column layout (`_computeLayoutKey`) and unify layout resets in `_resetForLayout` (fixes two-page split/continuous cache collisions).
-- Collect book-wide line spacing in a histogram across body-height lines, ignoring short/irregular pages and freezing after 12 samples (B4).
-- Add per-page uniform grid phase anchoring (`uniform_anchor = "per_page" | "fixed"`) using the longest contiguous run of body lines (B2).
-- Store uniform grid anchor in document coordinates (`anchor_doc_y`) so ruled lines track scrolling in continuous scroll mode (B1).
-- Scope Dispatcher actions to `rolling`, remove redundant event handlers, make the page line cache real LRU, and avoid duplicate per-column rhythm scans.
-- Add full per-book setting overrides (`betweenthelines_config`) with automatic legacy `betweenthelines_enabled` migration, scope selector, override markers, clear-overrides confirmation, and scope-aware toggle/PDF notifications.
-- Refactor `lines_renderer.lua` into multiply-blended drawing primitives (`blendHSpan`, `blendVSpan`, `blendRect`, `blendDot`, `drawItems`, `clipItems`) verified against a 192-case golden render matrix.
-- Add `body_text_only` option to skip headings, drop caps, and footnotes in follow-text and hybrid modes (F2).
-- Measure actual text column edges (median left, 90th-percentile right) per column for `text_width` reach and margin rules (F4).
-- Add `line_length` horizontal reach to match each rendered line's own width in follow-text and hybrid modes (F3).
-- Add `hybrid` line mode (follow actual text lines while filling blank gaps and trailing page space), `hybrid_max_gap_lines`, and the `Notebook page` preset (F1).
-- Add `double` ruled line style with footer strip clipping for the second row (F5).
-- Add separate Night Mode line darkness controls (`night_darkness_custom`, `night_line_darkness`) (F11).
-- Add custom hex line color (`line_tint = "custom"`, `custom_tint_hex`) with hue-preserving day/night scaling (F12).
-- Add vertical margin rules (`off`, `left`, `right`, `both`) with configurable gap, darkness, and optional notebook-red tint on color screens (F6).
-- Add alternating shaded bands (`alternate_bands`, `band_darkness`) with fast LUT-based rect blending (F8).
-- Add graph paper and dot grid patterns (`grid_pattern = "rules" | "graph" | "dot_grid"`) plus `Graph paper` and `Dot journal` presets (F7).
-- Add `hide_on_chapter_start` option to suppress rules on chapter-opening pages, including per-column suppression in two-page mode (F14).
-- Add opt-in `hide_on_toc_pages` option using internal-link row density (`getPageLinks(true)`) with per-column two-page support (F16).
-- Add `hide_under_highlights` option to cut horizontal rules, shaded bands, and dots around saved and temporary highlights (F15).
-- Add user presets with save, rename, delete, import/export, and clash deduplication (F10).
-- Add Dispatcher actions for setting presets, adjusting darkness, cycling book override, toggling footer mode, and cycling grid pattern (F13).
-- Add reading ruler (`ruler_enabled`, `ruler_darkness`, `ruler_auto_turn`) with partial-rect dirty repaints and toggle/next/prev Dispatcher actions (F9).
-- Reorganize test suite into `tests/harness.lua`, modular test files, and `tests/run.lua` with BB4/RGB16 coverage and 4 benchmarks; update README and simulated preview renders.
+### What's new
+
+- Hybrid line mode (and `Notebook page` preset): follows actual text lines while filling small paragraph gaps (configurable cap) and trailing blank space on chapter-ending pages.
+- Graph paper and dot grid patterns (with `Graph paper` and `Dot journal` presets), double ruled lines, and vertical margin rules (left, right, or both, with optional notebook-red tint on color screens).
+- Alternating shaded bands across ruled lines with configurable band darkness.
+- Reading ruler: highlights the active reading line with configurable darkness, partial-rect repaints, gesture/Dispatcher controls (toggle, next line, previous line), and optional auto-page-turn at the first or last line.
+- Underline-style horizontal reach (matches each line's own width in follow-text and hybrid modes), automatic measured text-column edges, and a `Body text only` toggle to skip headings, drop caps, and footnotes.
+- Full per-book settings: switch between `All books` and `This book only` at the top of the menu, see per-book override markers (`•`), clear overrides in one step, and automatically migrate v0.1.0 per-book enable settings.
+- User presets: save, rename, delete, export, and import custom presets.
+- Separate Night Mode line darkness controls and custom `#RRGGBB` hex line colors on color screens.
+- Smart hiding: hide on chapter-opening pages (per-column in two-page spreads), cut rules/bands/dots around saved and temporary highlights, and opt-in hiding on table-of-contents pages.
+- More Dispatcher actions (scoped to reflowable books): set preset, darker/lighter lines, cycle book override, toggle status bar mode, cycle grid pattern, and reading ruler actions.
+
+### Bug fixes
+
+- Uniform grid now tracks scrolling smoothly in continuous scroll mode instead of staying pinned to the screen.
+- Per-page uniform grid alignment anchors to each page's longest body-line run by default (with a `Fixed across book` option) and learns book line spacing from a multi-page histogram so short or irregular pages don't skew it.
+- Fixed two-page split/continuous line cache collisions and changed the page line cache to real LRU eviction.
+- Toggle notifications now state whether global or per-book settings changed, and Dispatcher actions notify cleanly on PDFs and other fixed-layout files.
+
+### Under the hood, tooling, tests & docs
+
+- Moved drawing into a `ReaderView` view module with a thin `paintTo` wrapper for Kaleido dithering, switched text extraction to the public `getTextFromPositions` API, refactored the renderer into multiply-blended primitives, centralized setting updates, and added `ui/time` debug timing logs.
+- Added GitHub Actions CI (`luajit` syntax check, `luacheck`, unit tests), `.luacheckrc`, release tag/changelog validation, modular test suites (578 assertions, 192-case golden render matrix, BB4/RGB16 fallbacks, and 4 benchmarks), cross-platform preview font lookup, updated README, and regenerated simulated previews.
 
 ## [0.1.0] - 2026-12-20
 
