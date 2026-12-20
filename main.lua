@@ -55,6 +55,7 @@ local LINE_STYLE_LABELS = {
 local LINE_REACH_LABELS = {
     screen_inset = _("Inset from screen edges"),
     text_width = _("Match text column width"),
+    line_length = _("Match each line's length (follow / hybrid modes)"),
     edge_to_edge = _("Edge to edge"),
 }
 
@@ -853,10 +854,10 @@ function BetweenTheLines:_openSpinSetting(opts)
     UIManager:show(widget)
 end
 
-function BetweenTheLines:_makeRadioItems(key, order, labels)
+function BetweenTheLines:_makeRadioItems(key, order, labels, item_enabled_funcs)
     local items = {}
     for _idx, val in ipairs(order) do
-        items[#items + 1] = {
+        local item = {
             text = labels[val] or val,
             radio = true,
             checked_func = function()
@@ -867,6 +868,10 @@ function BetweenTheLines:_makeRadioItems(key, order, labels)
                 self:setOption(key, val, { touchmenu_instance = touchmenu_instance })
             end,
         }
+        if item_enabled_funcs and item_enabled_funcs[val] then
+            item.enabled_func = item_enabled_funcs[val]
+        end
+        items[#items + 1] = item
     end
     return items
 end
@@ -923,7 +928,8 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 )
             end,
             sub_item_table = self:_makeRadioItems(
-                "line_reach", LinesConfig.LINE_REACHES, LINE_REACH_LABELS
+                "line_reach", LinesConfig.LINE_REACHES, LINE_REACH_LABELS,
+                { line_length = function() return self.cfg.line_mode ~= "uniform" end }
             ),
         },
         {

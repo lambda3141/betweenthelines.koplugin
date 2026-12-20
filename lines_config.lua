@@ -17,7 +17,7 @@ local LinesConfig = {}
 
 LinesConfig.LINE_MODES = { "uniform", "per_line" }
 LinesConfig.LINE_STYLES = { "solid", "dotted", "dashed" }
-LinesConfig.LINE_REACHES = { "screen_inset", "text_width", "edge_to_edge" }
+LinesConfig.LINE_REACHES = { "screen_inset", "text_width", "line_length", "edge_to_edge" }
 LinesConfig.UNIFORM_ANCHORS = { "per_page", "fixed" }
 LinesConfig.FOOTER_MODES = { "above_footer", "behind_footer" }
 LinesConfig.TWO_PAGE_MODES = { "split", "continuous" }

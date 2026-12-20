@@ -14,6 +14,7 @@
 - Refactor `lines_renderer.lua` into multiply-blended drawing primitives (`blendHSpan`, `blendVSpan`, `blendRect`, `blendDot`, `drawItems`, `clipItems`) verified against a 192-case golden render matrix.
 - Add `body_text_only` option to skip headings, drop caps, and footnotes in follow-text and hybrid modes (F2).
 - Measure actual text column edges (median left, 90th-percentile right) per column for `text_width` reach and margin rules (F4).
+- Add `line_length` horizontal reach to match each rendered line's own width in follow-text and hybrid modes (F3).
 
 ## [0.1.0] - 2026-12-20
 

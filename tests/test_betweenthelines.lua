@@ -430,6 +430,23 @@ do
     check(mc[1].text_x1 >= 740 and mc[1].text_x1 <= 744, "F4: 90th-percentile x1 ignores short last line")
     checkEq(mc[2].text_x0, 862, "F4: two-page column 2 measured independently")
     checkEq(mc[2].text_x1, 1522, "F4: two-page column 2 right edge measured independently")
+
+    -- F3: line_reach = "line_length" matches each line's own span (+2px pad) and falls back in uniform
+    cfg.line_mode = "per_line"
+    cfg.line_reach = "line_length"
+    local short_para = {
+        { x0 = 90, y0 = 100, x1 = 910, y1 = 124 },
+        { x0 = 90, y0 = 136, x1 = 340, y1 = 160 }, -- short last line
+    }
+    local l_len = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, clustered_by_col = { short_para } })
+    checkEq(l_len[1].x0, 88, "F3: full line starts at x0 - 2")
+    checkEq(l_len[1].x1, 912, "F3: full line ends at x1 + 2")
+    checkEq(l_len[2].x0, 88, "F3: short last line starts at x0 - 2")
+    checkEq(l_len[2].x1, 342, "F3: short last line gets short rule x1 + 2")
+    cfg.line_mode = "uniform"
+    local l_len_uni = LinesLayout.computeRuledLines({ cols = cols, cfg = cfg, scale = 1.0, font_size_px = 30, line_spacing_pct = 100 })
+    checkEq(l_len_uni[1].x0, cols[1].text_x0, "F3: uniform mode falls back to text_width")
+    cfg.line_reach = "screen_inset"
 end
 
 -- ============================================================================

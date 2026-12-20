@@ -478,7 +478,7 @@ local function computeLineSpan(col, cfg, scale)
 
     if cfg.line_reach == "edge_to_edge" then
         return safe_x0, safe_x1
-    elseif cfg.line_reach == "text_width" then
+    elseif cfg.line_reach == "text_width" or cfg.line_reach == "line_length" then
         local lx0 = max(safe_x0, col.text_x0)
         local lx1 = min(safe_x1, col.text_x1)
         if lx1 <= lx0 + 8 then
@@ -529,12 +529,22 @@ function LinesLayout.computeRuledLines(params)
                 if cfg.body_text_only then
                     col_lines = LinesLayout.filterBodyLines(col_lines, known_mh)
                 end
+                local pad = floor(2 * scale + 0.5)
+                local use_line_len = (cfg.line_reach == "line_length")
                 local last_y = nil
                 for i = 1, #col_lines do
-                    local ly = floor(estimateBaselineY(col_lines[i]) + v_offset + 0.5)
+                    local b = col_lines[i]
+                    local ly = floor(estimateBaselineY(b) + v_offset + 0.5)
                     if ly >= y_min and ly <= y_max and (not last_y or ly - last_y >= 4) then
-                        lines[#lines + 1] = { x0 = lx0, x1 = lx1, y = ly }
-                        last_y = ly
+                        local seg_x0, seg_x1 = lx0, lx1
+                        if use_line_len then
+                            seg_x0 = max(col.x0, floor(b.x0 - pad + 0.5))
+                            seg_x1 = min(col.x1 - 1, floor(b.x1 + pad + 0.5))
+                        end
+                        if seg_x1 >= seg_x0 then
+                            lines[#lines + 1] = { x0 = seg_x0, x1 = seg_x1, y = ly }
+                            last_y = ly
+                        end
                     end
                 end
             end
