@@ -14,6 +14,8 @@ local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
+local Event = require("ui/event")
+local Geom = require("ui/geometry")
 local InputDialog = require("ui/widget/inputdialog")
 local LuaSettings = require("luasettings")
 local Notification = require("ui/widget/notification")
@@ -210,6 +212,12 @@ function BetweenTheLines:init()
     self._needs_dither = false
     self._in_view_paint = false
     self._paint_module = nil
+    self._ruler_index = 1
+    self._ruler_count = 0
+    self._ruler_band = nil
+    self._ruler_pending_last = false
+    self._last_cols = nil
+    self._last_clustered = nil
 
     self:loadSettings()
     self:onDispatcherRegisterActions()
@@ -631,6 +639,26 @@ function BetweenTheLines:onCloseDocument()
     end
 end
 
+function BetweenTheLines:onPageUpdate()
+    if self._ruler_pending_last then
+        self._ruler_index = -1
+        self._ruler_pending_last = false
+    else
+        self._ruler_index = 1
+    end
+    self._ruler_band = nil
+end
+
+function BetweenTheLines:onPosUpdate()
+    if self._ruler_pending_last then
+        self._ruler_index = -1
+        self._ruler_pending_last = false
+    else
+        self._ruler_index = 1
+    end
+    self._ruler_band = nil
+end
+
 function BetweenTheLines:_readPageMetrics(view, bb)
     local doc = self.ui and self.ui.document
     if not doc then
@@ -899,7 +927,9 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local need_page_anchor = (self.cfg.line_mode == "uniform" and self.cfg.uniform_anchor == "per_page")
     local need_measured_cols = (self.cfg.line_reach == "text_width" or self.cfg.margin_rule ~= "off")
         and (not self._measured_cols or #self._measured_cols < #cols)
-    if self.cfg.line_mode == "per_line" or self.cfg.line_mode == "hybrid" or need_rhythm or need_page_anchor or need_measured_cols then
+    if self.cfg.line_mode == "per_line" or self.cfg.line_mode == "hybrid"
+        or self.cfg.ruler_enabled or need_rhythm or need_page_anchor or need_measured_cols
+    then
         clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
@@ -956,6 +986,24 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local margin_items = LinesLayout.computeMarginRules(cols, lines, self.cfg, metrics.scale)
     for i = 1, #margin_items do
         items[#items + 1] = margin_items[i]
+    end
+
+    self._last_cols = cols
+    self._last_clustered = clustered
+    if self.cfg.ruler_enabled then
+        local mh = self._rhythm_cache and self._rhythm_cache.modal_h or nil
+        local ruler_band, clamped_idx, total_lines = LinesLayout.computeRulerBand(
+            cols, clustered, self._ruler_index, self.cfg, metrics.scale, mh
+        )
+        self._ruler_index = clamped_idx
+        self._ruler_count = total_lines
+        self._ruler_band = ruler_band
+        if ruler_band then
+            items[#items + 1] = ruler_band
+        end
+    else
+        self._ruler_band = nil
+        self._ruler_count = 0
     end
 
     if skip_cols then
@@ -1101,6 +1149,24 @@ function BetweenTheLines:onDispatcherRegisterActions()
         category = "none",
         event = "BetweenTheLinesCycleGridPattern",
         title = _("Between the Lines: cycle grid pattern"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_ruler_toggle", {
+        category = "none",
+        event = "BetweenTheLinesRulerToggle",
+        title = _("Between the Lines: toggle reading ruler"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_ruler_next", {
+        category = "none",
+        event = "BetweenTheLinesRulerNext",
+        title = _("Between the Lines: reading ruler next line"),
+        rolling = true,
+    })
+    Dispatcher:registerAction("betweenthelines_ruler_prev", {
+        category = "none",
+        event = "BetweenTheLinesRulerPrev",
+        title = _("Between the Lines: reading ruler previous line"),
         rolling = true,
     })
 end
@@ -1249,6 +1315,93 @@ function BetweenTheLines:onBetweenTheLinesCycleGridPattern()
     self:setOption("grid_pattern", nxt, { refresh_type = "partial" })
     Notification:notify(T(_("Between the Lines pattern: %1"), GRID_PATTERN_LABELS[nxt] or nxt))
     return true
+end
+
+function BetweenTheLines:_requestRulerRepaint(old_band, new_band)
+    if not self.view or not self.view.dialog then
+        return
+    end
+    local b1, b2 = old_band, new_band
+    if b1 and b2 then
+        local x0 = math.min(b1.x0, b2.x0)
+        local y0 = math.min(b1.y0, b2.y0)
+        local x1 = math.max(b1.x1, b2.x1)
+        local y1 = math.max(b1.y1, b2.y1)
+        local rect = Geom:new{ x = x0, y = y0, w = x1 - x0 + 1, h = y1 - y0 + 1 }
+        UIManager:setDirty(self.view.dialog, function()
+            return "ui", rect
+        end)
+    else
+        UIManager:setDirty(self.view.dialog, "ui")
+    end
+end
+
+function BetweenTheLines:onBetweenTheLinesRulerToggle()
+    if not self:_requireCreForAction() then
+        return true
+    end
+    self._ruler_index = 1
+    self:setOption("ruler_enabled", not self.cfg.ruler_enabled, { refresh_type = "ui" })
+    Notification:notify(self.cfg.ruler_enabled
+        and _("Between the Lines reading ruler: enabled")
+        or _("Between the Lines reading ruler: disabled"))
+    return true
+end
+
+function BetweenTheLines:_stepRuler(delta)
+    if not self:_requireCreForAction() then
+        return true
+    end
+    if not self.cfg.ruler_enabled then
+        self._ruler_index = 1
+        self:setOption("ruler_enabled", true, { refresh_type = "ui" })
+        return true
+    end
+    local total = self._ruler_count or 0
+    local cur = self._ruler_index or 1
+    local old_band = self._ruler_band
+
+    if delta > 0 and total > 0 and cur >= total then
+        if self.cfg.ruler_auto_turn and self.ui and self.ui.handleEvent then
+            self._ruler_index = 1
+            self._ruler_band = nil
+            self.ui:handleEvent(Event:new("GotoViewRel", 1))
+        end
+        return true
+    elseif delta < 0 and cur <= 1 then
+        if self.cfg.ruler_auto_turn and self.ui and self.ui.handleEvent then
+            self._ruler_pending_last = true
+            self._ruler_band = nil
+            self.ui:handleEvent(Event:new("GotoViewRel", -1))
+        end
+        return true
+    end
+
+    local nxt = cur + delta
+    if total > 0 then
+        nxt = math.max(1, math.min(total, nxt))
+    else
+        nxt = math.max(1, nxt)
+    end
+    self._ruler_index = nxt
+
+    local new_band = nil
+    if self._last_cols and self._last_clustered then
+        local mh = self._rhythm_cache and self._rhythm_cache.modal_h or nil
+        new_band = LinesLayout.computeRulerBand(
+            self._last_cols, self._last_clustered, self._ruler_index, self.cfg, self._last_scale, mh
+        )
+    end
+    self:_requestRulerRepaint(old_band, new_band)
+    return true
+end
+
+function BetweenTheLines:onBetweenTheLinesRulerNext()
+    return self:_stepRuler(1)
+end
+
+function BetweenTheLines:onBetweenTheLinesRulerPrev()
+    return self:_stepRuler(-1)
 end
 
 -- ============================================================================
@@ -1749,6 +1902,59 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     touchmenu_instance = touchmenu_instance,
                 })
             end,
+        },
+        {
+            text_func = function()
+                return self:_markOverride(
+                    T(_("Reading ruler: %1"), self.cfg.ruler_enabled and _("On") or _("Off")),
+                    "ruler_enabled"
+                )
+            end,
+            sub_item_table = {
+                {
+                    text_func = function()
+                        return self:_markOverride(_("Enable reading ruler"), "ruler_enabled")
+                    end,
+                    checked_func = function() return self.cfg.ruler_enabled end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self._ruler_index = 1
+                        self:setOption("ruler_enabled", not self.cfg.ruler_enabled, {
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                },
+                {
+                    text_func = function()
+                        return self:_markOverride(T(_("Ruler darkness: %1%"), self.cfg.ruler_darkness), "ruler_darkness")
+                    end,
+                    enabled_func = function() return self.cfg.ruler_enabled end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self:_openSpinSetting({
+                            key = "ruler_darkness",
+                            title = _("Reading ruler darkness"),
+                            step = 2,
+                            hold_step = 5,
+                            unit = "%",
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                },
+                {
+                    text_func = function()
+                        return self:_markOverride(_("Auto-turn page at first/last line"), "ruler_auto_turn")
+                    end,
+                    enabled_func = function() return self.cfg.ruler_enabled end,
+                    checked_func = function() return self.cfg.ruler_auto_turn end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu_instance)
+                        self:setOption("ruler_auto_turn", not self.cfg.ruler_auto_turn, {
+                            touchmenu_instance = touchmenu_instance,
+                        })
+                    end,
+                },
+            },
         },
         {
             text_func = function()

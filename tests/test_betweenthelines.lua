@@ -874,6 +874,14 @@ do
         }
     end
     local last_notification = nil
+    local last_dirty_rect = nil
+    local last_event = nil
+    package.preload["ui/event"] = function()
+        return { new = function(_, name, arg1) return { name = name, arg = arg1 } end }
+    end
+    package.preload["ui/geometry"] = function()
+        return { new = function(_, o) return o end }
+    end
     package.preload["ui/widget/buttondialog"] = function() return { new = function(_, o) return o end } end
     package.preload["ui/widget/confirmbox"] = function() return { new = function(_, o) return o end } end
     package.preload["ui/widget/inputdialog"] = function() return { new = function(_, o) o.onShowKeyboard = function() end; return o end } end
@@ -881,7 +889,18 @@ do
         return { notify = function(_, msg) last_notification = msg end }
     end
     package.preload["ui/widget/spinwidget"] = function() return { new = function(_, o) return o end } end
-    package.preload["ui/uimanager"] = function() return { setDirty = function() end, show = function() end } end
+    package.preload["ui/uimanager"] = function()
+        return {
+            setDirty = function(_, _widget, refresh)
+                if type(refresh) == "function" then
+                    local _mode, rect = refresh()
+                    last_dirty_rect = rect
+                end
+            end,
+            show = function() end,
+            close = function() end,
+        }
+    end
     package.preload["ui/time"] = function()
         local t = 0
         return {
@@ -970,6 +989,7 @@ do
         rolling = {},
         document = mock_doc,
         highlight = {},
+        handleEvent = function(_, ev) last_event = ev end,
         menu = { registerToMainMenu = function() end },
         doc_settings = {
             _t = {},
@@ -1328,6 +1348,49 @@ do
     checkEq(plugin.cfg.grid_pattern, "dot_grid", "F13: CycleGridPattern graph -> dot_grid")
     plugin:onBetweenTheLinesCycleGridPattern()
     checkEq(plugin.cfg.grid_pattern, "rules", "F13: CycleGridPattern dot_grid -> rules")
+
+    -- F9: reading ruler clamping, page reset, band position, partial-rect dirty, auto-turn
+    for _, act in ipairs({ "betweenthelines_ruler_toggle", "betweenthelines_ruler_next", "betweenthelines_ruler_prev" }) do
+        check(registered_actions[act] ~= nil, "F9: registers " .. act)
+        checkEq(registered_actions[act].rolling, true, "F9: " .. act .. " has rolling=true")
+    end
+    plugin:setOption("line_mode", "uniform")
+    plugin:onBetweenTheLinesRulerToggle()
+    checkEq(plugin.cfg.ruler_enabled, true, "F9: RulerToggle enables ruler")
+    mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    checkEq(plugin._ruler_index, 1, "F9: starts at line 1")
+    checkEq(plugin._ruler_count, 3, "F9: detects 3 lines on page even in uniform mode")
+    checkEq(plugin._ruler_band.y0, 60, "F9: ruler band top matches line 1 y0")
+    last_dirty_rect = nil
+    plugin:onBetweenTheLinesRulerNext()
+    checkEq(plugin._ruler_index, 2, "F9: RulerNext advances to line 2")
+    check(last_dirty_rect ~= nil and last_dirty_rect.y == 60 and last_dirty_rect.h > 20, "F9: partial-rect dirty covers old+new band")
+    mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    checkEq(plugin._ruler_band.y0, 84, "F9: ruler band moves to line 2 y0")
+    plugin:onBetweenTheLinesRulerNext()
+    checkEq(plugin._ruler_index, 3, "F9: RulerNext advances to line 3")
+    -- Without auto_turn, next at last line stays at 3 and sends no event
+    last_event = nil
+    plugin:onBetweenTheLinesRulerNext()
+    checkEq(plugin._ruler_index, 3, "F9: clamped at last line without auto_turn")
+    checkEq(last_event, nil, "F9: no GotoViewRel without auto_turn")
+    -- With auto_turn, next at last line sends GotoViewRel(+1) and resets to 1
+    plugin:setOption("ruler_auto_turn", true)
+    plugin:onBetweenTheLinesRulerNext()
+    check(last_event ~= nil and last_event.name == "GotoViewRel" and last_event.arg == 1, "F9: auto_turn next sends GotoViewRel(+1)")
+    checkEq(plugin._ruler_index, 1, "F9: index resets to 1 after forward turn")
+    -- Prev at line 1 with auto_turn sends GotoViewRel(-1) and lands on last line after onPageUpdate
+    last_event = nil
+    plugin:onBetweenTheLinesRulerPrev()
+    check(last_event ~= nil and last_event.name == "GotoViewRel" and last_event.arg == -1, "F9: auto_turn prev sends GotoViewRel(-1)")
+    plugin:onPageUpdate()
+    mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    checkEq(plugin._ruler_index, 3, "F9: lands on last line after backward auto-turn")
+    -- Normal page update resets index to 1
+    plugin:onPageUpdate()
+    checkEq(plugin._ruler_index, 1, "F9: normal onPageUpdate resets ruler index to 1")
+    plugin:onBetweenTheLinesRulerToggle()
+    checkEq(plugin.cfg.ruler_enabled, false, "F9: RulerToggle disables ruler")
 
     plugin:onCloseDocument()
     checkEq(mock_view.view_modules["betweenthelines"], nil, "onCloseDocument removes view module")

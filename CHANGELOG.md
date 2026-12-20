@@ -26,6 +26,7 @@
 - Add `hide_under_highlights` option to cut horizontal rules, shaded bands, and dots around saved and temporary highlights (F15).
 - Add user presets with save, rename, delete, import/export, and clash deduplication (F10).
 - Add Dispatcher actions for setting presets, adjusting darkness, cycling book override, toggling footer mode, and cycling grid pattern (F13).
+- Add reading ruler (`ruler_enabled`, `ruler_darkness`, `ruler_auto_turn`) with partial-rect dirty repaints and toggle/next/prev Dispatcher actions (F9).
 
 ## [0.1.0] - 2026-12-20
 

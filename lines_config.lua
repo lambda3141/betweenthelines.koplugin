@@ -80,6 +80,11 @@ LinesConfig.DEFAULTS = {
     -- Alternating shaded bands (F8)
     alternate_bands = false,        -- shade every second ruled line band
     band_darkness = 8,              -- 3..40% darkness
+
+    -- Reading ruler (F9)
+    ruler_enabled = false,          -- highlight a single active reading line
+    ruler_darkness = 12,            -- 5..40% darkness
+    ruler_auto_turn = false,        -- turn page automatically at top/bottom line
 }
 
 LinesConfig.PRESET_KEYS = {
@@ -232,6 +237,7 @@ LinesConfig.NUMERIC_BOUNDS = {
     margin_rule_gap = { 0, 60 },
     margin_rule_darkness = { 5, 85 },
     band_darkness = { 3, 40 },
+    ruler_darkness = { 5, 40 },
     image_hide_threshold = { 15, 85 },
 }
 

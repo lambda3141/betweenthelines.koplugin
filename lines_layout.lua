@@ -1114,4 +1114,55 @@ function LinesLayout.subtractHighlightRects(items, rects, rule_h)
     return out
 end
 
+--- Compute reading ruler highlight band item for line `ruler_index` (1-based; -1 = last line) (F9).
+-- Returns: band_item (or nil), clamped_index, total_lines
+function LinesLayout.computeRulerBand(cols, clustered_by_col, ruler_index, cfg, scale, known_modal_h)
+    if not cfg or not cfg.ruler_enabled or not cols or #cols == 0 or not clustered_by_col then
+        return nil, 1, 0
+    end
+    scale = scale or 1.0
+    local v_offset = floor((cfg.line_v_offset or 0) * scale + 0.5)
+
+    local ordered = {}
+    for c = 1, #cols do
+        local col_lines = clustered_by_col[c]
+        if col_lines and #col_lines > 0 then
+            if cfg.body_text_only then
+                col_lines = LinesLayout.filterBodyLines(col_lines, known_modal_h)
+            end
+            for i = 1, #col_lines do
+                ordered[#ordered + 1] = { box = col_lines[i], col = c }
+            end
+        end
+    end
+
+    local total = #ordered
+    if total == 0 then
+        return nil, 1, 0
+    end
+
+    local idx = ruler_index or 1
+    if idx == -1 or idx > total then
+        idx = total
+    elseif idx < 1 then
+        idx = 1
+    end
+
+    local entry = ordered[idx]
+    local col = cols[entry.col]
+    local lx0, lx1 = computeLineSpan(col, cfg, scale)
+    local by0 = max(col.y0, floor(entry.box.y0))
+    local by1 = min(col.y1 - 1, max(by0, floor(estimateBaselineY(entry.box) + v_offset + 0.5)))
+
+    return {
+        kind = "band",
+        x0 = lx0,
+        y0 = by0,
+        x1 = lx1,
+        y1 = by1,
+        role = "ruler",
+        col = entry.col,
+    }, idx, total
+end
+
 return LinesLayout
