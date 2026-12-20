@@ -180,10 +180,10 @@ do
     checkEq(cfg.footer_mode, "above_footer", "default footer_mode")
     checkEq(cfg.night_mode_behavior, "adapt", "default night_mode_behavior")
 
-    -- Old saved keys from v0.1 are safely ignored, invalid values clamped/defaulted
+    -- Unknown keys are dropped and invalid values clamped or defaulted
     local messy = LinesConfig.normalize({
-        backdrop_shade = 20,
-        shadow_enabled = true,
+        unknown_future_key = 42,
+        another_unknown = true,
         line_mode = "bogus",
         line_inset = 9999,
         line_v_offset = -999,
@@ -195,7 +195,7 @@ do
     checkEq(messy.line_inset, 140, "upper clamp line_inset")
     checkEq(messy.line_v_offset, -16, "lower clamp line_v_offset")
     checkEq(messy.line_darkness, 5, "lower clamp line_darkness")
-    checkEq(messy.backdrop_shade, nil, "removed backdrop keys not carried over")
+    checkEq(messy.unknown_future_key, nil, "unknown keys are dropped")
 
     LinesConfig.applyPreset(messy, "dotted_notebook")
     checkEq(messy.line_style, "dotted", "preset sets line_style")
@@ -593,6 +593,27 @@ do
 
     local plugin = BetweenTheLines:new{ ui = mock_ui, view = mock_view }
     check(registered_actions["betweenthelines_toggle"] ~= nil, "registers toggle action")
+    checkEq(registered_actions["betweenthelines_toggle"].rolling, true, "actions registered under rolling section")
+
+    -- Section 5: Real LRU eviction test (limit = 3: p1, p2, p3, re-hit p1, insert p4 -> p2 evicted, p1 survives)
+    local cur_page = 1
+    local orig_gcp = mock_doc.getCurrentPage
+    mock_doc.getCurrentPage = function() return cur_page end
+    plugin._max_line_cache_pages = 3
+    plugin:invalidateCaches()
+    plugin:setOption("line_mode", "per_line")
+    for _, p in ipairs({ 1, 2, 3, 1, 4 }) do
+        cur_page = p
+        mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    end
+    check(plugin._line_cache["p:1"] ~= nil, "LRU: recently hit p:1 survives eviction")
+    checkEq(plugin._line_cache["p:2"], nil, "LRU: least-recently-used p:2 is evicted")
+    check(plugin._line_cache["p:3"] ~= nil, "LRU: p:3 stays cached")
+    check(plugin._line_cache["p:4"] ~= nil, "LRU: newest p:4 is cached")
+    plugin._max_line_cache_pages = 48
+    mock_doc.getCurrentPage = orig_gcp
+    plugin:setOption("line_mode", "uniform")
+    plugin:invalidateCaches()
 
     local menu_items = {}
     plugin:addToMainMenu(menu_items)

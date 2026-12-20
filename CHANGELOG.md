@@ -9,6 +9,7 @@
 - Collect book-wide line spacing in a histogram across body-height lines, ignoring short/irregular pages and freezing after 12 samples (B4).
 - Add per-page uniform grid phase anchoring (`uniform_anchor = "per_page" | "fixed"`) using the longest contiguous run of body lines (B2).
 - Store uniform grid anchor in document coordinates (`anchor_doc_y`) so ruled lines track scrolling in continuous scroll mode (B1).
+- Scope Dispatcher actions to `rolling`, remove redundant event handlers, make the page line cache real LRU, and avoid duplicate per-column rhythm scans.
 
 ## [0.1.0] - 2026-12-20
 

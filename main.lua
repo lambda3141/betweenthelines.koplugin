@@ -143,6 +143,7 @@ function BetweenTheLines:init()
     self.book_enabled_override = nil
     self._line_cache = {}
     self._line_cache_order = {}
+    self._max_line_cache_pages = MAX_LINE_CACHE_PAGES
     self._rhythm_cache = nil
     self._rhythm_layout_key = nil
     self._last_lines = nil
@@ -341,26 +342,6 @@ function BetweenTheLines:onCloseDocument()
     self:invalidateCaches()
 end
 
-function BetweenTheLines:onFontSizeUpdate()
-    self:invalidateCaches()
-end
-
-function BetweenTheLines:onSetLineSpace()
-    self:invalidateCaches()
-end
-
-function BetweenTheLines:onSetPageMargins()
-    self:invalidateCaches()
-end
-
-function BetweenTheLines:onToggleNightMode()
-    self:invalidateCaches()
-end
-
-function BetweenTheLines:onSetNightMode()
-    self:invalidateCaches()
-end
-
 function BetweenTheLines:_readPageMetrics(view, bb)
     local doc = self.ui and self.ui.document
     if not doc then
@@ -504,6 +485,15 @@ function BetweenTheLines:_getClusteredLines(view, metrics, cols)
 
     local cached = self._line_cache[page_key]
     if cached ~= nil then
+        -- Real LRU: move hit key to the most-recently-used end
+        local order = self._line_cache_order
+        for i = 1, #order do
+            if order[i] == page_key then
+                table.remove(order, i)
+                order[#order + 1] = page_key
+                break
+            end
+        end
         return cached
     end
 
@@ -527,7 +517,8 @@ function BetweenTheLines:_getClusteredLines(view, metrics, cols)
 
     local clustered = LinesLayout.clusterLinesByColumn(all_boxes, cols)
 
-    if #self._line_cache_order >= MAX_LINE_CACHE_PAGES then
+    local limit = self._max_line_cache_pages or MAX_LINE_CACHE_PAGES
+    while #self._line_cache_order >= limit do
         local evict = table.remove(self._line_cache_order, 1)
         if evict then
             self._line_cache[evict] = nil
@@ -681,25 +672,25 @@ function BetweenTheLines:onDispatcherRegisterActions()
         category = "none",
         event = "BetweenTheLinesToggle",
         title = _("Between the Lines: toggle on/off"),
-        reader = true,
+        rolling = true,
     })
     Dispatcher:registerAction("betweenthelines_cycle_preset", {
         category = "none",
         event = "BetweenTheLinesCyclePreset",
         title = _("Between the Lines: cycle preset"),
-        reader = true,
+        rolling = true,
     })
     Dispatcher:registerAction("betweenthelines_cycle_line_style", {
         category = "none",
         event = "BetweenTheLinesCycleLineStyle",
         title = _("Between the Lines: cycle line style"),
-        reader = true,
+        rolling = true,
     })
     Dispatcher:registerAction("betweenthelines_cycle_line_mode", {
         category = "none",
         event = "BetweenTheLinesCycleLineMode",
         title = _("Between the Lines: cycle line mode"),
-        reader = true,
+        rolling = true,
     })
 end
 

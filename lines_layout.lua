@@ -482,6 +482,7 @@ function LinesLayout.computeRuledLines(params)
 
     -- "uniform" grid mode: use book-wide rhythm step (frozen after 12 samples),
     -- falling back to single-page measurement or font-size estimate.
+    -- Measure each column at most once and reuse the result.
     local step_y = updated_rhythm and updated_rhythm.step_y or nil
     local modal_h = updated_rhythm and updated_rhythm.modal_h or nil
     local anchor_y = params.anchor_y
@@ -489,17 +490,28 @@ function LinesLayout.computeRuledLines(params)
         anchor_y = updated_rhythm and updated_rhythm.anchor_y or nil
     end
 
-    if not step_y and clustered_by_col and not (updated_rhythm and updated_rhythm.step_hist) then
+    local use_per_page_anchor = (cfg.uniform_anchor ~= "fixed")
+    local col_anchors = {}
+
+    if clustered_by_col then
+        local need_fallback_step = (not step_y) and not (updated_rhythm and updated_rhythm.step_hist)
         for c = 1, #cols do
-            local m_step, m_anchor, _run, m_h = LinesLayout.measureLineRhythm(clustered_by_col[c], fallback_step, modal_h)
-            if m_step and m_anchor then
-                step_y = m_step
-                modal_h = modal_h or m_h
-                if anchor_y == nil then
-                    anchor_y = m_anchor
+            if clustered_by_col[c] and (need_fallback_step or use_per_page_anchor) then
+                local m_step, m_anchor, _run, m_h = LinesLayout.measureLineRhythm(
+                    clustered_by_col[c], step_y or fallback_step, modal_h
+                )
+                if m_anchor then
+                    col_anchors[c] = m_anchor
                 end
-                updated_rhythm = { step_y = step_y, anchor_y = anchor_y, modal_h = modal_h }
-                break
+                if need_fallback_step and m_step and m_anchor then
+                    step_y = m_step
+                    modal_h = modal_h or m_h
+                    if anchor_y == nil then
+                        anchor_y = m_anchor
+                    end
+                    updated_rhythm = { step_y = step_y, anchor_y = anchor_y, modal_h = modal_h }
+                    need_fallback_step = false
+                end
             end
         end
     end
@@ -509,8 +521,6 @@ function LinesLayout.computeRuledLines(params)
         step_y = 10
     end
 
-    local use_per_page_anchor = (cfg.uniform_anchor ~= "fixed")
-
     for c = 1, #cols do
         local col = cols[c]
         local lx0, lx1 = computeLineSpan(col, cfg, scale)
@@ -518,13 +528,7 @@ function LinesLayout.computeRuledLines(params)
         local y_max = col.y1 - 1 - v_inset
 
         if y_max > y_min then
-            local col_anchor = anchor_y
-            if use_per_page_anchor and clustered_by_col and clustered_by_col[c] then
-                local _, c_anchor = LinesLayout.measureLineRhythm(clustered_by_col[c], step_y, modal_h)
-                if c_anchor then
-                    col_anchor = c_anchor
-                end
-            end
+            local col_anchor = (use_per_page_anchor and col_anchors[c]) or anchor_y
 
             local base_y
             if col_anchor then
