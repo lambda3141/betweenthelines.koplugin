@@ -24,6 +24,7 @@
 - Add graph paper and dot grid patterns (`grid_pattern = "rules" | "graph" | "dot_grid"`) plus `Graph paper` and `Dot journal` presets (F7).
 - Add `hide_on_chapter_start` option to suppress rules on chapter-opening pages, including per-column suppression in two-page mode (F14).
 - Add `hide_under_highlights` option to cut horizontal rules, shaded bands, and dots around saved and temporary highlights (F15).
+- Add user presets with save, rename, delete, import/export, and clash deduplication (F10).
 
 ## [0.1.0] - 2026-12-20
 

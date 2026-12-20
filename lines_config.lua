@@ -297,9 +297,81 @@ function LinesConfig.diff(global_cfg, overrides)
     return out
 end
 
-function LinesConfig.normalize(saved)
+function LinesConfig.sanitizePresetName(raw)
+    if type(raw) ~= "string" then
+        return nil
+    end
+    local name = raw:match("^%s*(.-)%s*$")
+    if name == "" then
+        return nil
+    end
+    if #name > 40 then
+        name = name:sub(1, 40):match("^(.-)%s*$")
+    end
+    return name ~= "" and name or nil
+end
+
+function LinesConfig.dedupePresetName(name, existing)
+    if not existing or not existing[name] then
+        return name
+    end
+    local idx = 2
+    while true do
+        local suffix = " (" .. idx .. ")"
+        local base = name
+        if #base + #suffix > 40 then
+            base = base:sub(1, 40 - #suffix):match("^(.-)%s*$")
+        end
+        local cand = base .. suffix
+        if not existing[cand] then
+            return cand
+        end
+        idx = idx + 1
+    end
+end
+
+function LinesConfig.extractPreset(cfg)
+    local norm = LinesConfig.normalize(cfg)
+    local out = {}
+    for i = 1, #LinesConfig.PRESET_KEYS do
+        local k = LinesConfig.PRESET_KEYS[i]
+        out[k] = norm[k]
+    end
+    return out
+end
+
+function LinesConfig.normalizePresetData(raw)
+    if type(raw) ~= "table" then
+        return nil
+    end
+    local norm = LinesConfig.normalize(raw)
+    local out = {}
+    for i = 1, #LinesConfig.PRESET_KEYS do
+        local k = LinesConfig.PRESET_KEYS[i]
+        if raw[k] ~= nil then
+            out[k] = norm[k]
+        end
+    end
+    if next(out) == nil then
+        return nil
+    end
+    return out
+end
+
+function LinesConfig.normalize(saved, extra_preset_names)
     local cfg = {}
     local src = type(saved) == "table" and saved or {}
+    local extra_set = nil
+    if type(extra_preset_names) == "table" then
+        extra_set = {}
+        for k, v in pairs(extra_preset_names) do
+            if type(k) == "number" and type(v) == "string" then
+                extra_set[v] = true
+            elseif type(k) == "string" and v then
+                extra_set[k] = true
+            end
+        end
+    end
     for k, default_val in pairs(LinesConfig.DEFAULTS) do
         local v = src[k]
         if type(default_val) == "boolean" then
@@ -307,6 +379,14 @@ function LinesConfig.normalize(saved)
                 cfg[k] = default_val
             else
                 cfg[k] = v and true or false
+            end
+        elseif k == "preset" then
+            if VALID_SETS.preset[v] or (extra_set and extra_set[v]) then
+                cfg[k] = v
+            elseif v ~= nil then
+                cfg[k] = "custom"
+            else
+                cfg[k] = default_val
             end
         elseif VALID_SETS[k] then
             cfg[k] = VALID_SETS[k][v] and v or default_val

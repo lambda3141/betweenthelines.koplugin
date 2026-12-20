@@ -9,6 +9,7 @@ and Night Mode.
 @module betweenthelines
 --]]
 
+local ButtonDialog = require("ui/widget/buttondialog")
 local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
@@ -221,13 +222,28 @@ end
 
 function BetweenTheLines:loadSettings()
     self.settings = LuaSettings:open(self.settings_file)
+    local raw_user = self.settings:readSetting("user_presets")
+    self.user_presets = {}
+    if type(raw_user) == "table" then
+        for name, data in pairs(raw_user) do
+            local clean_name = LinesConfig.sanitizePresetName(name)
+            local clean_data = clean_name and not LinesConfig.PRESETS[clean_name]
+                and LinesConfig.normalizePresetData(data) or nil
+            if clean_data then
+                self.user_presets[clean_name] = clean_data
+            end
+        end
+    end
     local saved = self.settings:readSetting("config")
-    self.global_cfg = LinesConfig.normalize(saved)
+    self.global_cfg = LinesConfig.normalize(saved, self.user_presets)
     self:_rebuildEffectiveConfig()
 end
 
 function BetweenTheLines:_rebuildEffectiveConfig()
-    self.cfg = LinesConfig.normalize(LinesConfig.merge(self.global_cfg, self.book_overrides))
+    self.cfg = LinesConfig.normalize(
+        LinesConfig.merge(self.global_cfg, self.book_overrides),
+        self.user_presets
+    )
 end
 
 function BetweenTheLines:saveSettings()
@@ -235,7 +251,160 @@ function BetweenTheLines:saveSettings()
         return
     end
     self.settings:saveSetting("config", self.global_cfg)
+    self.settings:saveSetting("user_presets", self.user_presets or {})
     self.settings:flush()
+end
+
+function BetweenTheLines:getAllPresetKeysAndLabels()
+    local keys = {}
+    local labels = {}
+    for i = 1, #LinesConfig.PRESET_ORDER do
+        local k = LinesConfig.PRESET_ORDER[i]
+        keys[#keys + 1] = k
+        labels[#labels + 1] = PRESET_LABELS[k] or k
+    end
+    local user_names = {}
+    for name in pairs(self.user_presets or {}) do
+        user_names[#user_names + 1] = name
+    end
+    table.sort(user_names)
+    for i = 1, #user_names do
+        keys[#keys + 1] = user_names[i]
+        labels[#labels + 1] = user_names[i]
+    end
+    return keys, labels
+end
+
+function BetweenTheLines:saveUserPreset(raw_name, opts)
+    opts = opts or {}
+    local name = LinesConfig.sanitizePresetName(raw_name)
+    if not name or LinesConfig.PRESETS[name] then
+        return false, nil
+    end
+    local data = opts.data and LinesConfig.normalizePresetData(opts.data)
+        or LinesConfig.extractPreset(self.cfg)
+    if not data then
+        return false, nil
+    end
+    self.user_presets[name] = data
+    local scope = opts.scope or self.edit_scope or "global"
+    if scope == "book" then
+        self.book_overrides.preset = name
+        self:saveBookSettings()
+    else
+        self.global_cfg.preset = name
+    end
+    self:_rebuildEffectiveConfig()
+    self:saveSettings()
+    if opts.touchmenu_instance then
+        opts.touchmenu_instance:updateItems()
+    end
+    return true, name
+end
+
+function BetweenTheLines:renameUserPreset(old_name, raw_new_name, opts)
+    opts = opts or {}
+    if not self.user_presets[old_name] then
+        return false, nil
+    end
+    local new_name = LinesConfig.sanitizePresetName(raw_new_name)
+    if not new_name or LinesConfig.PRESETS[new_name] or (new_name ~= old_name and self.user_presets[new_name]) then
+        return false, nil
+    end
+    if new_name ~= old_name then
+        self.user_presets[new_name] = self.user_presets[old_name]
+        self.user_presets[old_name] = nil
+        if self.global_cfg.preset == old_name then
+            self.global_cfg.preset = new_name
+        end
+        if self.book_overrides.preset == old_name then
+            self.book_overrides.preset = new_name
+            self:saveBookSettings()
+        end
+        self:_rebuildEffectiveConfig()
+        self:saveSettings()
+    end
+    if opts.touchmenu_instance then
+        opts.touchmenu_instance:updateItems()
+    end
+    return true, new_name
+end
+
+function BetweenTheLines:deleteUserPreset(name, opts)
+    opts = opts or {}
+    if not self.user_presets[name] then
+        return false
+    end
+    self.user_presets[name] = nil
+    if self.global_cfg.preset == name then
+        self.global_cfg.preset = "custom"
+    end
+    if self.book_overrides.preset == name then
+        self.book_overrides.preset = "custom"
+        self:saveBookSettings()
+    end
+    self:_rebuildEffectiveConfig()
+    self:saveSettings()
+    if opts.touchmenu_instance then
+        opts.touchmenu_instance:updateItems()
+    end
+    return true
+end
+
+function BetweenTheLines:getPresetsExportPath()
+    return DataStorage:getSettingsDir() .. "/betweenthelines_presets_export.lua"
+end
+
+function BetweenTheLines:exportUserPresets(path)
+    local out_path = path or self:getPresetsExportPath()
+    local export_settings = LuaSettings:open(out_path)
+    export_settings:saveSetting("user_presets", self.user_presets or {})
+    export_settings:flush()
+    Notification:notify(T(_("Presets exported to:\n%1"), out_path))
+    return out_path
+end
+
+function BetweenTheLines:importUserPresets(path, opts)
+    opts = opts or {}
+    local in_path = path or self:getPresetsExportPath()
+    local import_settings = LuaSettings:open(in_path)
+    local raw = import_settings:readSetting("user_presets")
+    if type(raw) ~= "table" then
+        Notification:notify(_("No presets found to import"))
+        return 0
+    end
+    local existing = {}
+    for k in pairs(LinesConfig.PRESETS) do existing[k] = true end
+    for k in pairs(self.user_presets) do existing[k] = true end
+
+    local imported_names = {}
+    for name in pairs(raw) do
+        imported_names[#imported_names + 1] = name
+    end
+    table.sort(imported_names)
+
+    local count = 0
+    for i = 1, #imported_names do
+        local raw_name = imported_names[i]
+        local clean_name = LinesConfig.sanitizePresetName(raw_name)
+        local clean_data = clean_name and LinesConfig.normalizePresetData(raw[raw_name]) or nil
+        if clean_data then
+            local final_name = LinesConfig.dedupePresetName(clean_name, existing)
+            self.user_presets[final_name] = clean_data
+            existing[final_name] = true
+            count = count + 1
+        end
+    end
+
+    if count > 0 then
+        self:_rebuildEffectiveConfig()
+        self:saveSettings()
+        if opts.touchmenu_instance then
+            opts.touchmenu_instance:updateItems()
+        end
+    end
+    Notification:notify(T(_("Imported %1 preset(s)"), count))
+    return count
 end
 
 function BetweenTheLines:saveBookSettings()
@@ -309,9 +478,9 @@ end
 
 function BetweenTheLines:applyPreset(preset_name, opts)
     opts = opts or {}
-    local p = LinesConfig.PRESETS[preset_name]
+    local p = LinesConfig.PRESETS[preset_name] or (self.user_presets and self.user_presets[preset_name])
     if not p then
-        return
+        return false
     end
     local scope = opts.scope or self.edit_scope or "global"
     local target = (scope == "book") and self.book_overrides or self.global_cfg
@@ -338,6 +507,7 @@ function BetweenTheLines:applyPreset(preset_name, opts)
     if opts.touchmenu_instance then
         opts.touchmenu_instance:updateItems()
     end
+    return true
 end
 
 function BetweenTheLines:onReadSettings(config)
@@ -925,7 +1095,8 @@ function BetweenTheLines:onBetweenTheLinesCyclePreset()
     if not self:_requireCreForAction() then
         return true
     end
-    local nxt = nextInList(LinesConfig.PRESET_ORDER, self.cfg.preset)
+    local all_keys = self:getAllPresetKeysAndLabels()
+    local nxt = nextInList(all_keys, self.cfg.preset)
     self:applyPreset(nxt, { refresh_type = "partial" })
     Notification:notify(T(_("Between the Lines preset: %1"), PRESET_LABELS[nxt] or nxt))
     return true
@@ -1004,19 +1175,164 @@ function BetweenTheLines:addToMainMenu(menu_items)
         return self:isCreDocument()
     end
 
-    local preset_items = {}
-    for _idx, pkey in ipairs(LinesConfig.PRESET_ORDER) do
-        preset_items[#preset_items + 1] = {
-            text = PRESET_LABELS[pkey] or pkey,
-            radio = true,
-            checked_func = function()
-                return self.cfg.preset == pkey
-            end,
+    local function buildPresetMenu()
+        local items = {}
+        for _idx, pkey in ipairs(LinesConfig.PRESET_ORDER) do
+            items[#items + 1] = {
+                text = PRESET_LABELS[pkey] or pkey,
+                radio = true,
+                checked_func = function()
+                    return self.cfg.preset == pkey
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    self:applyPreset(pkey, { touchmenu_instance = touchmenu_instance })
+                end,
+            }
+        end
+        if #items > 0 then
+            items[#items].separator = true
+        end
+
+        local user_names = {}
+        for name in pairs(self.user_presets or {}) do
+            user_names[#user_names + 1] = name
+        end
+        table.sort(user_names)
+        for _idx, uname in ipairs(user_names) do
+            items[#items + 1] = {
+                text = uname,
+                radio = true,
+                checked_func = function()
+                    return self.cfg.preset == uname
+                end,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    self:applyPreset(uname, { touchmenu_instance = touchmenu_instance })
+                end,
+                hold_callback = function(touchmenu_instance)
+                    local action_dlg
+                    action_dlg = ButtonDialog:new{
+                        title = uname,
+                        buttons = {
+                            {
+                                {
+                                    text = _("Rename"),
+                                    callback = function()
+                                        UIManager:close(action_dlg)
+                                        local rename_dlg
+                                        rename_dlg = InputDialog:new{
+                                            title = _("Rename preset"),
+                                            input = uname,
+                                            buttons = {
+                                                {
+                                                    { text = _("Cancel"), id = "close", callback = function() UIManager:close(rename_dlg) end },
+                                                    {
+                                                        text = _("Rename"),
+                                                        is_enter_default = true,
+                                                        callback = function()
+                                                            local ok = self:renameUserPreset(uname, rename_dlg:getInputText(), {
+                                                                touchmenu_instance = touchmenu_instance,
+                                                            })
+                                                            if not ok then
+                                                                Notification:notify(_("Invalid or duplicate preset name"))
+                                                                return
+                                                            end
+                                                            UIManager:close(rename_dlg)
+                                                        end,
+                                                    },
+                                                },
+                                            },
+                                        }
+                                        UIManager:show(rename_dlg)
+                                        rename_dlg:onShowKeyboard()
+                                    end,
+                                },
+                                {
+                                    text = _("Delete"),
+                                    callback = function()
+                                        UIManager:close(action_dlg)
+                                        UIManager:show(ConfirmBox:new{
+                                            text = T(_("Delete preset '%1'?"), uname),
+                                            ok_text = _("Delete"),
+                                            ok_callback = function()
+                                                self:deleteUserPreset(uname, { touchmenu_instance = touchmenu_instance })
+                                            end,
+                                        })
+                                    end,
+                                },
+                            },
+                        },
+                    }
+                    UIManager:show(action_dlg)
+                end,
+            }
+        end
+        if #user_names > 0 then
+            items[#items].separator = true
+        end
+
+        items[#items + 1] = {
+            text = _("Save current settings as preset\u{2026}"),
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                self:applyPreset(pkey, { touchmenu_instance = touchmenu_instance })
+                local dlg
+                dlg = InputDialog:new{
+                    title = _("Save preset (max 40 chars)"),
+                    input = "",
+                    buttons = {
+                        {
+                            { text = _("Cancel"), id = "close", callback = function() UIManager:close(dlg) end },
+                            {
+                                text = _("Save"),
+                                is_enter_default = true,
+                                callback = function()
+                                    local name = LinesConfig.sanitizePresetName(dlg:getInputText())
+                                    if not name then
+                                        Notification:notify(_("Preset name cannot be empty"))
+                                        return
+                                    end
+                                    if LinesConfig.PRESETS[name] then
+                                        Notification:notify(_("Cannot overwrite a built-in preset"))
+                                        return
+                                    end
+                                    UIManager:close(dlg)
+                                    if self.user_presets[name] then
+                                        UIManager:show(ConfirmBox:new{
+                                            text = T(_("Overwrite existing preset '%1'?"), name),
+                                            ok_text = _("Overwrite"),
+                                            ok_callback = function()
+                                                self:saveUserPreset(name, { touchmenu_instance = touchmenu_instance })
+                                            end,
+                                        })
+                                    else
+                                        self:saveUserPreset(name, { touchmenu_instance = touchmenu_instance })
+                                    end
+                                end,
+                            },
+                        },
+                    },
+                }
+                UIManager:show(dlg)
+                dlg:onShowKeyboard()
             end,
         }
+        items[#items + 1] = {
+            text = _("Export presets"),
+            enabled_func = function() return next(self.user_presets or {}) ~= nil end,
+            keep_menu_open = true,
+            callback = function()
+                self:exportUserPresets()
+            end,
+        }
+        items[#items + 1] = {
+            text = _("Import presets"),
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:importUserPresets(nil, { touchmenu_instance = touchmenu_instance })
+            end,
+        }
+        return items
     end
 
     local scope_menu = {
@@ -1494,11 +1810,12 @@ function BetweenTheLines:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
-                    local label = PRESET_LABELS[self.cfg.preset] or _("Custom")
+                    local p = self.cfg.preset
+                    local label = PRESET_LABELS[p] or (self.user_presets and self.user_presets[p] and p) or _("Custom")
                     return self:_markOverride(T(_("Preset: %1"), label), "preset")
                 end,
                 separator = true,
-                sub_item_table = preset_items,
+                sub_item_table_func = buildPresetMenu,
             },
             {
                 text_func = function()

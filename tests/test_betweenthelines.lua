@@ -842,7 +842,6 @@ end
 do
     local mock_night = false
     local registered_actions = {}
-    local saved_settings = {}
     local get_text_calls = 0
 
     package.preload["datastorage"] = function() return { getSettingsDir = function() return "/tmp" end } end
@@ -859,18 +858,23 @@ do
     package.preload["dispatcher"] = function()
         return { registerAction = function(_, name, def) registered_actions[name] = def end }
     end
+    local saved_files = {}
     package.preload["luasettings"] = function()
         return {
-            open = function()
+            open = function(_, path)
+                local key = path or "default"
+                saved_files[key] = saved_files[key] or {}
+                local store = saved_files[key]
                 return {
-                    readSetting = function(_, k) return saved_settings[k] end,
-                    saveSetting = function(_, k, v) saved_settings[k] = v end,
+                    readSetting = function(_, k) return store[k] end,
+                    saveSetting = function(_, k, v) store[k] = v end,
                     flush = function() end,
                 }
             end,
         }
     end
     local last_notification = nil
+    package.preload["ui/widget/buttondialog"] = function() return { new = function(_, o) return o end } end
     package.preload["ui/widget/confirmbox"] = function() return { new = function(_, o) return o end } end
     package.preload["ui/widget/inputdialog"] = function() return { new = function(_, o) o.onShowKeyboard = function() end; return o end } end
     package.preload["ui/widget/notification"] = function()
@@ -1228,6 +1232,46 @@ do
     mock_doc.getCurrentPage = orig_gcp_f14
     mock_ui.toc = nil
     plugin:setOption("hide_on_chapter_start", false)
+
+    -- F10: user presets save, apply, rename, delete, stale fallback, import/export, clash dedup
+    plugin:setOption("line_style", "double")
+    plugin:setOption("line_darkness", 42)
+    local ok_save, saved_name = plugin:saveUserPreset("  My Study  ")
+    checkEq(ok_save, true, "F10: saveUserPreset succeeds")
+    checkEq(saved_name, "My Study", "F10: preset name trimmed")
+    checkEq(plugin.cfg.preset, "My Study", "F10: active preset becomes user preset")
+    checkEq(plugin.user_presets["My Study"].footer_mode, nil, "F10: behavior keys excluded from preset")
+
+    plugin:applyPreset("classic_ruled")
+    checkEq(plugin.cfg.line_style, "solid", "F10: switched to built-in preset")
+    plugin:applyPreset("My Study")
+    checkEq(plugin.cfg.line_style, "double", "F10: applying user preset restores style")
+    checkEq(plugin.cfg.line_darkness, 42, "F10: applying user preset restores darkness")
+
+    -- Rename
+    local ok_ren = plugin:renameUserPreset("My Study", "Evening Notes")
+    checkEq(ok_ren, true, "F10: renameUserPreset succeeds")
+    checkEq(plugin.cfg.preset, "Evening Notes", "F10: active preset follows rename")
+    checkEq(plugin.user_presets["My Study"], nil, "F10: old preset name removed")
+
+    -- Export & import with clash renaming and invalid-key stripping
+    local exp_path = plugin:exportUserPresets()
+    saved_files[exp_path]["user_presets"]["Evening Notes"].footer_mode = "behind_footer"
+    saved_files[exp_path]["user_presets"]["Evening Notes"].bogus_key = 999
+    local imported_cnt = plugin:importUserPresets(exp_path)
+    checkEq(imported_cnt, 1, "F10: import counts imported preset")
+    check(plugin.user_presets["Evening Notes (2)"] ~= nil, "F10: clash renamed to 'Evening Notes (2)'")
+    checkEq(plugin.user_presets["Evening Notes (2)"].footer_mode, nil, "F10: import strips non-preset behavior keys")
+    checkEq(plugin.user_presets["Evening Notes (2)"].bogus_key, nil, "F10: import drops unknown keys")
+
+    -- Delete falls back active preset to custom
+    plugin:deleteUserPreset("Evening Notes")
+    checkEq(plugin.cfg.preset, "custom", "F10: deleting active user preset falls back to custom")
+    plugin:deleteUserPreset("Evening Notes (2)")
+
+    -- Stale preset name in saved config falls back to custom
+    local stale = LinesConfig.normalize({ preset = "Deleted Preset" }, {})
+    checkEq(stale.preset, "custom", "F10: stale preset name falls back to custom")
 
     plugin:onCloseDocument()
     checkEq(mock_view.view_modules["betweenthelines"], nil, "onCloseDocument removes view module")
