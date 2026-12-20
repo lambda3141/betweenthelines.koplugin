@@ -1,7 +1,9 @@
 """Generate simulated preview PNGs in docs/ using the actual LuaJIT plugin code."""
 
+import argparse
 import os
 import subprocess
+import sys
 import tempfile
 from PIL import Image, ImageDraw, ImageFont
 
@@ -11,29 +13,98 @@ LUA_HELPER = os.path.join(PLUGIN_DIR, "tests", "render_preview.lua")
 
 os.makedirs(DOCS_DIR, exist_ok=True)
 
+ALLOW_DEFAULT_FONT = False
+
+
+def _resolve_font(env_var, candidates, size, label):
+    env_path = os.environ.get(env_var)
+    search = ([env_path] if env_path else []) + list(candidates)
+    for path in search:
+        if path and os.path.exists(path):
+            return ImageFont.truetype(path, size)
+    if ALLOW_DEFAULT_FONT:
+        return ImageFont.load_default()
+    sys.exit(
+        f"ERROR: Could not find a TrueType font for {label}. "
+        f"Set {env_var} or pass --allow-default-font."
+    )
+
 
 def load_font(size, bold=False, italic=False):
     if bold:
-        names = [r"C:\Windows\Fonts\georgiab.ttf", r"C:\Windows\Fonts\timesbd.ttf", r"C:\Windows\Fonts\arialbd.ttf"]
-    elif italic:
-        names = [r"C:\Windows\Fonts\georgiai.ttf", r"C:\Windows\Fonts\timesi.ttf", r"C:\Windows\Fonts\ariali.ttf"]
-    else:
-        names = [r"C:\Windows\Fonts\georgia.ttf", r"C:\Windows\Fonts\times.ttf", r"C:\Windows\Fonts\arial.ttf"]
-    for path in names:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+        return _resolve_font(
+            "BTL_PREVIEW_FONT_BOLD",
+            [
+                r"C:\Windows\Fonts\georgiab.ttf",
+                r"C:\Windows\Fonts\timesbd.ttf",
+                r"C:\Windows\Fonts\arialbd.ttf",
+                "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+                "/Library/Fonts/Georgia Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+            ],
+            size,
+            "serif bold",
+        )
+    if italic:
+        return _resolve_font(
+            "BTL_PREVIEW_FONT_ITALIC",
+            [
+                r"C:\Windows\Fonts\georgiai.ttf",
+                r"C:\Windows\Fonts\timesi.ttf",
+                r"C:\Windows\Fonts\ariali.ttf",
+                "/System/Library/Fonts/Supplemental/Georgia Italic.ttf",
+                "/Library/Fonts/Georgia Italic.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf",
+            ],
+            size,
+            "serif italic",
+        )
+    return _resolve_font(
+        "BTL_PREVIEW_FONT",
+        [
+            r"C:\Windows\Fonts\georgia.ttf",
+            r"C:\Windows\Fonts\times.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            "/System/Library/Fonts/Supplemental/Georgia.ttf",
+            "/Library/Fonts/Georgia.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        ],
+        size,
+        "serif regular",
+    )
 
 
 def load_ui_font(size, bold=False):
-    names = [
-        r"C:\Windows\Fonts\segoeuib.ttf" if bold else r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
-    ]
-    for path in names:
-        if os.path.exists(path):
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+    if bold:
+        return _resolve_font(
+            "BTL_PREVIEW_UI_FONT",
+            [
+                r"C:\Windows\Fonts\segoeuib.ttf",
+                r"C:\Windows\Fonts\arialbd.ttf",
+                "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+                "/Library/Fonts/Arial Bold.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            ],
+            size,
+            "UI bold",
+        )
+    return _resolve_font(
+        "BTL_PREVIEW_UI_FONT",
+        [
+            r"C:\Windows\Fonts\segoeui.ttf",
+            r"C:\Windows\Fonts\arial.ttf",
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/Library/Fonts/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ],
+        size,
+        "UI regular",
+    )
 
 
 PARAGRAPHS = [
@@ -62,7 +133,7 @@ def wrap_text(draw, text, font, max_w, first_indent=18):
     return out
 
 
-def render_page(W, H, margins, two_page=False, uniform_spacing=False, footer_h=32):
+def render_page(W, H, margins, two_page=False, uniform_spacing=False, short_page=False, footer_h=32):
     im = Image.new("RGB", (W, H), (255, 255, 255))
     draw = ImageDraw.Draw(im)
     f_head = load_font(20, bold=True)
@@ -88,7 +159,10 @@ def render_page(W, H, margins, two_page=False, uniform_spacing=False, footer_h=3
             boxes.append((hb[0], y, hb[2], y + 31))
             y += line_step * 2 if uniform_spacing else 40
 
-        paras = PARAGRAPHS if ci == 0 else PARAGRAPHS[2:4]
+        if short_page:
+            paras = PARAGRAPHS[:2]
+        else:
+            paras = PARAGRAPHS if ci == 0 else PARAGRAPHS[2:4]
         for para in paras:
             wrapped = wrap_text(draw, para, f_body, tx1 - tx0, first_indent=18)
             for li, line in enumerate(wrapped):
@@ -116,8 +190,8 @@ def render_page(W, H, margins, two_page=False, uniform_spacing=False, footer_h=3
     return im, boxes
 
 
-def render_case(case_name, W, H, margins, two_page=False, uniform_spacing=False):
-    im, boxes = render_page(W, H, margins, two_page=two_page, uniform_spacing=uniform_spacing)
+def render_case(case_name, W, H, margins, two_page=False, uniform_spacing=False, short_page=False):
+    im, boxes = render_page(W, H, margins, two_page=two_page, uniform_spacing=uniform_spacing, short_page=short_page)
     with tempfile.TemporaryDirectory() as td:
         in_raw = os.path.join(td, "in.raw")
         out_raw = os.path.join(td, "out.raw")
@@ -159,33 +233,68 @@ def make_strip(panels, out_name):
     print("Saved:", out_path)
 
 
-PW, PH = 420, 560
-M = dict(left=48, right=48, top=46, bottom=52)
+def main():
+    global ALLOW_DEFAULT_FONT
+    parser = argparse.ArgumentParser(description="Generate simulated Between the Lines preview PNGs.")
+    parser.add_argument(
+        "--allow-default-font",
+        action="store_true",
+        help="Allow fallback to Pillow's built-in bitmap font if no TrueType font is found.",
+    )
+    args = parser.parse_args()
+    ALLOW_DEFAULT_FONT = args.allow_default_font
 
-# 1. Line styles & modes comparison
-make_strip(
-    [
-        ("Solid  (Follow text lines)", render_case("solid_per_line", PW, PH, M, uniform_spacing=False)),
-        ("Dotted  (Uniform grid)", render_case("dotted_uniform", PW, PH, M, uniform_spacing=True)),
-        ("Dashed  (Match text width)", render_case("dashed_text_width", PW, PH, M, uniform_spacing=False)),
-    ],
-    "preview-styles.png",
-)
+    PW, PH = 420, 560
+    M = dict(left=48, right=48, top=46, bottom=52)
 
-# 2. Night mode & color screen tints
-make_strip(
-    [
-        ("Night Mode  (Auto-adapted)", render_case("night_mode", PW, PH, M, uniform_spacing=False)),
-        ("Notebook Blue  (Color screen)", render_case("notebook_blue", PW, PH, M, uniform_spacing=True)),
-        ("Warm Sepia  (Color screen)", render_case("warm_sepia", PW, PH, M, uniform_spacing=False)),
-    ],
-    "preview-night-and-tints.png",
-)
+    # 1. Line styles & modes comparison
+    make_strip(
+        [
+            ("Solid  (Follow text lines)", render_case("solid_per_line", PW, PH, M, uniform_spacing=False)),
+            ("Dotted  (Uniform grid)", render_case("dotted_uniform", PW, PH, M, uniform_spacing=True)),
+            ("Dashed  (Match text width)", render_case("dashed_text_width", PW, PH, M, uniform_spacing=False)),
+        ],
+        "preview-styles.png",
+    )
 
-# 3. Two-page spread
-make_strip(
-    [
-        ("Two-Page Spread  (Separate columns, uniform grid)", render_case("two_page_spread", 860, 520, dict(left=40, right=40, top=42, bottom=46), two_page=True, uniform_spacing=True)),
-    ],
-    "preview-spread.png",
-)
+    # 2. Hybrid mode, Graph paper, Dot grid
+    make_strip(
+        [
+            ("Hybrid  (Follow text + fill blank space)", render_case("hybrid_chapter_end", PW, PH, M, uniform_spacing=False, short_page=True)),
+            ("Graph Paper  (Square cells)", render_case("graph_paper", PW, PH, M, uniform_spacing=True)),
+            ("Dot Grid  (Dot journal)", render_case("dot_grid", PW, PH, M, uniform_spacing=True)),
+        ],
+        "preview-patterns.png",
+    )
+
+    # 3. Margin rule, Alternating bands, Double rules + Reading ruler
+    make_strip(
+        [
+            ("Margin Rule  (Notebook red + blue)", render_case("margin_red", PW, PH, M, uniform_spacing=False, short_page=True)),
+            ("Alternating Shaded Bands", render_case("alternate_bands", PW, PH, M, uniform_spacing=True)),
+            ("Double Rules + Reading Ruler", render_case("double_and_ruler", PW, PH, M, uniform_spacing=False)),
+        ],
+        "preview-extras.png",
+    )
+
+    # 4. Night mode & color screen tints
+    make_strip(
+        [
+            ("Night Mode  (Auto-adapted)", render_case("night_mode", PW, PH, M, uniform_spacing=False)),
+            ("Notebook Blue  (Color screen)", render_case("notebook_blue", PW, PH, M, uniform_spacing=True)),
+            ("Warm Sepia  (Color screen)", render_case("warm_sepia", PW, PH, M, uniform_spacing=False)),
+        ],
+        "preview-night-and-tints.png",
+    )
+
+    # 5. Two-page spread
+    make_strip(
+        [
+            ("Two-Page Spread  (Separate columns, uniform grid)", render_case("two_page_spread", 860, 520, dict(left=40, right=40, top=42, bottom=46), two_page=True, uniform_spacing=True)),
+        ],
+        "preview-spread.png",
+    )
+
+
+if __name__ == "__main__":
+    main()

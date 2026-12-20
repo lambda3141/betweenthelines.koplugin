@@ -1,0 +1,36 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install LuaJIT and luacheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y luajit lua-check
+
+      - name: Syntax check all tracked Lua files
+        run: |
+          git ls-files '*.lua' | luajit -e '
+            local n = 0
+            for f in io.lines() do
+              assert(loadfile(f))
+              print("OK: " .. f)
+              n = n + 1
+            end
+            assert(n > 0, "no lua files found")
+          '
+
+      - name: Run luacheck
+        run: luacheck .
+
+      - name: Run LuaJIT unit tests
+        run: luajit tests/run.lua

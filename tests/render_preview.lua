@@ -7,14 +7,16 @@ RGB24 page image and output the rendered RGB24 bytes.
 local ffi = require("ffi")
 
 local script_path = arg[0]:gsub("\\", "/")
-local plugin_dir = script_path:gsub("/tests/[^/]+$", "")
+local plugin_dir = script_path:gsub("/tests/[^/]+$", ""):gsub("^tests/[^/]+$", ".")
 package.path = plugin_dir .. "/?.lua;" .. package.path
 
 local TYPE_BBRGB24 = 5
 package.preload["ffi/blitbuffer"] = function()
     return {
+        TYPE_BB4 = 0,
         TYPE_BB8 = 2,
         TYPE_BB8A = 3,
+        TYPE_BBRGB16 = 4,
         TYPE_BBRGB24 = TYPE_BBRGB24,
         TYPE_BBRGB32 = 6,
         Color8 = function(a) return { a = a } end,
@@ -76,6 +78,7 @@ local visible_pages = 1
 local margins = { left = 48, right = 48, top = 46, bottom = 52 }
 local footer_h = 32
 local scale = 1.0
+local ruler_idx = 4
 
 if case_name == "solid_per_line" then
     cfg.line_mode = "per_line"
@@ -94,6 +97,48 @@ elseif case_name == "dashed_text_width" then
     cfg.line_style = "dashed"
     cfg.line_reach = "text_width"
     cfg.line_darkness = 30
+elseif case_name == "hybrid_chapter_end" then
+    cfg.line_mode = "hybrid"
+    cfg.line_style = "solid"
+    cfg.line_reach = "screen_inset"
+    cfg.line_inset = 24
+    cfg.line_darkness = 25
+    cfg.body_text_only = false
+elseif case_name == "graph_paper" then
+    LinesConfig.applyPreset(cfg, "graph_paper")
+    cfg.line_darkness = 22
+    use_color = true
+elseif case_name == "dot_grid" then
+    LinesConfig.applyPreset(cfg, "dot_journal")
+    cfg.line_darkness = 36
+elseif case_name == "margin_red" then
+    cfg.line_mode = "hybrid"
+    cfg.line_style = "solid"
+    cfg.line_reach = "screen_inset"
+    cfg.line_inset = 20
+    cfg.line_darkness = 22
+    cfg.line_tint = "notebook_blue"
+    cfg.margin_rule = "left"
+    cfg.margin_rule_gap = 10
+    cfg.margin_rule_darkness = 42
+    cfg.margin_rule_tint = "red"
+    use_color = true
+elseif case_name == "alternate_bands" then
+    cfg.line_mode = "uniform"
+    cfg.line_style = "solid"
+    cfg.line_reach = "screen_inset"
+    cfg.line_inset = 24
+    cfg.line_darkness = 20
+    cfg.alternate_bands = true
+    cfg.band_darkness = 9
+elseif case_name == "double_and_ruler" then
+    cfg.line_mode = "per_line"
+    cfg.line_style = "double"
+    cfg.line_reach = "text_width"
+    cfg.line_darkness = 24
+    cfg.ruler_enabled = true
+    cfg.ruler_darkness = 13
+    ruler_idx = 5
 elseif case_name == "night_mode" then
     cfg.line_mode = "per_line"
     cfg.line_style = "solid"
@@ -134,13 +179,33 @@ local cols = LinesLayout.computeColumns({
     visible_pages = visible_pages, cfg = cfg, scale = scale,
 })
 local clustered = LinesLayout.clusterLinesByColumn(raw_boxes, cols)
+local book_rhythm = LinesLayout.updateBookRhythm(nil, "p:1", clustered, 26, 0)
+local measured = LinesLayout.measureTextColumns(nil, clustered, book_rhythm.modal_h)
+LinesLayout.applyMeasuredColumns(cols, measured)
+
+local step_y = book_rhythm.step_y or 26
 local lines = LinesLayout.computeRuledLines({
     cols = cols, cfg = cfg, scale = scale,
     font_size_px = 18, line_spacing_pct = 115,
     clustered_by_col = clustered,
+    cached_rhythm = book_rhythm,
+    img_coverage = 0,
 })
-local color = LinesConfig.resolveLineColor(cfg, is_night, use_color)
-LinesRenderer.drawRuledLines(bb, lines, cfg, color, scale)
+
+local items = {}
+local band_items = LinesLayout.computeAlternateBands(cols, lines, step_y, cfg, scale)
+for i = 1, #band_items do items[#items + 1] = band_items[i] end
+local rule_items = LinesLayout.applyGridPattern(cols, lines, step_y, cfg, scale)
+for i = 1, #rule_items do items[#items + 1] = rule_items[i] end
+local margin_items = LinesLayout.computeMarginRules(cols, lines, cfg, scale)
+for i = 1, #margin_items do items[#items + 1] = margin_items[i] end
+if cfg.ruler_enabled then
+    local rb = LinesLayout.computeRulerBand(cols, clustered, ruler_idx, cfg, scale, book_rhythm.modal_h)
+    if rb then items[#items + 1] = rb end
+end
+
+local colors = LinesConfig.resolveColors(cfg, is_night, use_color)
+LinesRenderer.drawItems(bb, items, colors, cfg, scale)
 
 if is_night then
     for i = 0, W * H * 3 - 1 do
