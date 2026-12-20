@@ -658,6 +658,35 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         return
     end
 
+    -- F14: hide on chapter-opening pages (page mode only; per-column in 2-page view)
+    local skip_cols = nil
+    if self.cfg.hide_on_chapter_start
+        and view.view_mode ~= "scroll"
+        and self.ui and self.ui.toc
+        and type(self.ui.toc.isChapterStart) == "function"
+        and self.ui.document and self.ui.document.getCurrentPage
+    then
+        local ok_p, cur_page = pcall(self.ui.document.getCurrentPage, self.ui.document)
+        if ok_p and type(cur_page) == "number" then
+            if metrics.visible_pages < 2 then
+                local ok_cs, is_cs = pcall(self.ui.toc.isChapterStart, self.ui.toc, cur_page)
+                if ok_cs and is_cs then
+                    return
+                end
+            else
+                local ok1, cs1 = pcall(self.ui.toc.isChapterStart, self.ui.toc, cur_page)
+                local ok2, cs2 = pcall(self.ui.toc.isChapterStart, self.ui.toc, cur_page + 1)
+                local s1 = ok1 and cs1 == true
+                local s2 = ok2 and cs2 == true
+                if s1 and s2 then
+                    return
+                elseif s1 or s2 then
+                    skip_cols = { [1] = s1, [2] = s2 }
+                end
+            end
+        end
+    end
+
     local layout_key = self:_computeLayoutKey(metrics, cols)
     self:_resetForLayout(layout_key)
 
@@ -724,6 +753,23 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local margin_items = LinesLayout.computeMarginRules(cols, lines, self.cfg, metrics.scale)
     for i = 1, #margin_items do
         items[#items + 1] = margin_items[i]
+    end
+
+    if skip_cols then
+        local filtered = {}
+        local mid_x = math.floor(metrics.w / 2)
+        for i = 1, #items do
+            local it = items[i]
+            local c_idx = it.col
+            if not c_idx then
+                local cx = it.x or ((it.x0 + it.x1) * 0.5)
+                c_idx = (cx < mid_x) and 1 or 2
+            end
+            if not skip_cols[c_idx] then
+                filtered[#filtered + 1] = it
+            end
+        end
+        items = filtered
     end
 
     if #items == 0 then
@@ -1220,6 +1266,19 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     step = 5,
                     hold_step = 15,
                     unit = "%",
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                return self:_markOverride(_("Hide on chapter-opening pages"), "hide_on_chapter_start")
+            end,
+            enabled_func = function() return not (self.view and self.view.view_mode == "scroll") end,
+            checked_func = function() return self.cfg.hide_on_chapter_start end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:setOption("hide_on_chapter_start", not self.cfg.hide_on_chapter_start, {
                     touchmenu_instance = touchmenu_instance,
                 })
             end,

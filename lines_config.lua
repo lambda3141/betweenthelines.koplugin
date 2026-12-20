@@ -61,6 +61,7 @@ LinesConfig.DEFAULTS = {
     two_page_mode = "split",        -- "split" | "continuous"
     hide_on_images = true,          -- auto-hide lines on covers / image-heavy pages
     image_hide_threshold = 35,      -- 15..85% drawn image coverage
+    hide_on_chapter_start = false,  -- hide on chapter-opening pages (page mode only)
 
     -- Display modes
     night_mode_behavior = "adapt",  -- "adapt" | "disable"

@@ -1177,6 +1177,39 @@ do
     check(last_notification:find("reflowable") ~= nil, "non-CRE cycle preset notifies reflowable-only message")
     mock_doc.provider = orig_provider
 
+    -- F14: hide on chapter-opening pages (single page & per-column two-page)
+    local ch_pages = { [1] = true, [6] = true }
+    local f14_cur_page = 1
+    local orig_gcp_f14 = mock_doc.getCurrentPage
+    local orig_vpc_f14 = mock_doc.getVisiblePageCount
+    mock_doc.getCurrentPage = function() return f14_cur_page end
+    mock_ui.toc = { isChapterStart = function(_, p) return ch_pages[p] == true end }
+    plugin:setOption("hide_on_chapter_start", true)
+    plugin:setOption("line_mode", "uniform")
+    local cs_bb = newMockBB(200, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(cs_bb, 0, 0)
+    checkEq(plugin._last_lines, nil, "F14: single-page chapter start draws no lines")
+
+    f14_cur_page = 2
+    mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
+    check(plugin._last_lines ~= nil and #plugin._last_lines > 0, "F14: non-chapter page draws lines normally")
+
+    -- Two-page view: p=5 (normal) + p=6 (chapter start) -> only col 1 gets lines, col 2 empty
+    mock_doc.getVisiblePageCount = function() return 2 end
+    f14_cur_page = 5
+    mock_view:paintTo(newMockBB(400, 260, TYPE_BB8, 0, 0), 0, 0)
+    local has_left, has_right = false, false
+    for i = 1, #(plugin._last_lines or {}) do
+        local cx = (plugin._last_lines[i].x0 + plugin._last_lines[i].x1) * 0.5
+        if cx < 200 then has_left = true else has_right = true end
+    end
+    check(has_left, "F14 two-page: non-chapter left column draws lines")
+    checkEq(has_right, false, "F14 two-page: chapter-start right column is empty")
+    mock_doc.getVisiblePageCount = orig_vpc_f14
+    mock_doc.getCurrentPage = orig_gcp_f14
+    mock_ui.toc = nil
+    plugin:setOption("hide_on_chapter_start", false)
+
     plugin:onCloseDocument()
     checkEq(mock_view.view_modules["betweenthelines"], nil, "onCloseDocument removes view module")
     checkEq(plugin._orig_view_paintTo, nil, "onCloseDocument unhooks view.paintTo")

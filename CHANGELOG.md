@@ -22,6 +22,7 @@
 - Add vertical margin rules (`off`, `left`, `right`, `both`) with configurable gap, darkness, and optional notebook-red tint on color screens (F6).
 - Add alternating shaded bands (`alternate_bands`, `band_darkness`) with fast LUT-based rect blending (F8).
 - Add graph paper and dot grid patterns (`grid_pattern = "rules" | "graph" | "dot_grid"`) plus `Graph paper` and `Dot journal` presets (F7).
+- Add `hide_on_chapter_start` option to suppress rules on chapter-opening pages, including per-column suppression in two-page mode (F14).
 
 ## [0.1.0] - 2026-12-20
 
