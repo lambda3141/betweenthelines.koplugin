@@ -133,7 +133,7 @@ def wrap_text(draw, text, font, max_w, first_indent=18):
     return out
 
 
-def render_page(W, H, margins, two_page=False, uniform_spacing=False, footer_h=32):
+def render_page(W, H, margins, two_page=False, uniform_spacing=False, short_page=False, footer_h=32):
     im = Image.new("RGB", (W, H), (255, 255, 255))
     draw = ImageDraw.Draw(im)
     f_head = load_font(20, bold=True)
@@ -159,7 +159,10 @@ def render_page(W, H, margins, two_page=False, uniform_spacing=False, footer_h=3
             boxes.append((hb[0], y, hb[2], y + 31))
             y += line_step * 2 if uniform_spacing else 40
 
-        paras = PARAGRAPHS if ci == 0 else PARAGRAPHS[2:4]
+        if short_page:
+            paras = PARAGRAPHS[:2]
+        else:
+            paras = PARAGRAPHS if ci == 0 else PARAGRAPHS[2:4]
         for para in paras:
             wrapped = wrap_text(draw, para, f_body, tx1 - tx0, first_indent=18)
             for li, line in enumerate(wrapped):
@@ -187,8 +190,8 @@ def render_page(W, H, margins, two_page=False, uniform_spacing=False, footer_h=3
     return im, boxes
 
 
-def render_case(case_name, W, H, margins, two_page=False, uniform_spacing=False):
-    im, boxes = render_page(W, H, margins, two_page=two_page, uniform_spacing=uniform_spacing)
+def render_case(case_name, W, H, margins, two_page=False, uniform_spacing=False, short_page=False):
+    im, boxes = render_page(W, H, margins, two_page=two_page, uniform_spacing=uniform_spacing, short_page=short_page)
     with tempfile.TemporaryDirectory() as td:
         in_raw = os.path.join(td, "in.raw")
         out_raw = os.path.join(td, "out.raw")
@@ -254,7 +257,27 @@ def main():
         "preview-styles.png",
     )
 
-    # 2. Night mode & color screen tints
+    # 2. Hybrid mode, Graph paper, Dot grid
+    make_strip(
+        [
+            ("Hybrid  (Follow text + fill blank space)", render_case("hybrid_chapter_end", PW, PH, M, uniform_spacing=False, short_page=True)),
+            ("Graph Paper  (Square cells)", render_case("graph_paper", PW, PH, M, uniform_spacing=True)),
+            ("Dot Grid  (Dot journal)", render_case("dot_grid", PW, PH, M, uniform_spacing=True)),
+        ],
+        "preview-patterns.png",
+    )
+
+    # 3. Margin rule, Alternating bands, Double rules + Reading ruler
+    make_strip(
+        [
+            ("Margin Rule  (Notebook red + blue)", render_case("margin_red", PW, PH, M, uniform_spacing=False, short_page=True)),
+            ("Alternating Shaded Bands", render_case("alternate_bands", PW, PH, M, uniform_spacing=True)),
+            ("Double Rules + Reading Ruler", render_case("double_and_ruler", PW, PH, M, uniform_spacing=False)),
+        ],
+        "preview-extras.png",
+    )
+
+    # 4. Night mode & color screen tints
     make_strip(
         [
             ("Night Mode  (Auto-adapted)", render_case("night_mode", PW, PH, M, uniform_spacing=False)),
@@ -264,7 +287,7 @@ def main():
         "preview-night-and-tints.png",
     )
 
-    # 3. Two-page spread
+    # 5. Two-page spread
     make_strip(
         [
             ("Two-Page Spread  (Separate columns, uniform grid)", render_case("two_page_spread", 860, 520, dict(left=40, right=40, top=42, bottom=46), two_page=True, uniform_spacing=True)),
