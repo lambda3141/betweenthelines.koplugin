@@ -9,6 +9,7 @@ and Night Mode.
 @module betweenthelines
 --]]
 
+local ConfirmBox = require("ui/widget/confirmbox")
 local DataStorage = require("datastorage")
 local Device = require("device")
 local Dispatcher = require("dispatcher")
@@ -28,7 +29,8 @@ local LinesConfig = require("lines_config")
 local LinesLayout = require("lines_layout")
 local LinesRenderer = require("lines_renderer")
 
-local DOC_SETTING_ENABLED = "betweenthelines_enabled"
+local LEGACY_DOC_SETTING_ENABLED = "betweenthelines_enabled"
+local DOC_SETTING_CONFIG = "betweenthelines_config"
 local MAX_LINE_CACHE_PAGES = 48
 
 local PRESET_LABELS = {
@@ -133,14 +135,12 @@ function BetweenTheLines:isCreDocument()
 end
 
 function BetweenTheLines:isEffectivelyEnabled()
-    if self.book_enabled_override ~= nil then
-        return self.book_enabled_override
-    end
-    return self.cfg and self.cfg.enabled == true
+    return self.cfg ~= nil and self.cfg.enabled == true
 end
 
 function BetweenTheLines:init()
-    self.book_enabled_override = nil
+    self.book_overrides = {}
+    self.edit_scope = "global"
     self._line_cache = {}
     self._line_cache_order = {}
     self._max_line_cache_pages = MAX_LINE_CACHE_PAGES
@@ -173,7 +173,7 @@ function BetweenTheLines:loadSettings()
 end
 
 function BetweenTheLines:_rebuildEffectiveConfig()
-    self.cfg = LinesConfig.normalize(self.global_cfg)
+    self.cfg = LinesConfig.normalize(LinesConfig.merge(self.global_cfg, self.book_overrides))
 end
 
 function BetweenTheLines:saveSettings()
@@ -184,14 +184,64 @@ function BetweenTheLines:saveSettings()
     self.settings:flush()
 end
 
+function BetweenTheLines:saveBookSettings()
+    if not self.ui or not self.ui.doc_settings then
+        return
+    end
+    self.ui.doc_settings:delSetting(LEGACY_DOC_SETTING_ENABLED)
+    local diff = LinesConfig.diff(self.global_cfg, self.book_overrides)
+    if next(diff) ~= nil then
+        self.ui.doc_settings:saveSetting(DOC_SETTING_CONFIG, diff)
+    else
+        self.ui.doc_settings:delSetting(DOC_SETTING_CONFIG)
+    end
+end
+
+function BetweenTheLines:_hasBookOverride(key)
+    return self.book_overrides ~= nil
+        and self.book_overrides[key] ~= nil
+        and (not self.global_cfg or self.book_overrides[key] ~= self.global_cfg[key])
+end
+
+function BetweenTheLines:_markOverride(text, key)
+    if self:_hasBookOverride(key) then
+        return text .. " \u{2022}"
+    end
+    return text
+end
+
+function BetweenTheLines:clearBookOverrides(opts)
+    opts = opts or {}
+    self.book_overrides = {}
+    self:_rebuildEffectiveConfig()
+    self:saveBookSettings()
+    self:invalidateCaches()
+    if not opts.no_repaint then
+        self:requestRepaint(opts.refresh_type or "ui")
+    end
+    if opts.touchmenu_instance then
+        opts.touchmenu_instance:updateItems()
+    end
+end
+
 function BetweenTheLines:setOption(key, value, opts)
     opts = opts or {}
-    self.global_cfg[key] = value
-    if LinesConfig.PRESET_KEY_SET[key] and not opts.from_preset then
-        self.global_cfg.preset = "custom"
+    local scope = opts.scope or self.edit_scope or "global"
+    if scope == "book" then
+        self.book_overrides[key] = value
+        if LinesConfig.PRESET_KEY_SET[key] and not opts.from_preset then
+            self.book_overrides.preset = "custom"
+        end
+        self:_rebuildEffectiveConfig()
+        self:saveBookSettings()
+    else
+        self.global_cfg[key] = value
+        if LinesConfig.PRESET_KEY_SET[key] and not opts.from_preset then
+            self.global_cfg.preset = "custom"
+        end
+        self:_rebuildEffectiveConfig()
+        self:saveSettings()
     end
-    self:_rebuildEffectiveConfig()
-    self:saveSettings()
     if LinesConfig.LAYOUT_KEYS[key] then
         self:invalidateCaches()
     end
@@ -209,16 +259,22 @@ function BetweenTheLines:applyPreset(preset_name, opts)
     if not p then
         return
     end
+    local scope = opts.scope or self.edit_scope or "global"
+    local target = (scope == "book") and self.book_overrides or self.global_cfg
     local layout_changed = false
     for k, v in pairs(p) do
-        self.global_cfg[k] = v
+        target[k] = v
         if LinesConfig.LAYOUT_KEYS[k] then
             layout_changed = true
         end
     end
-    self.global_cfg.preset = preset_name
+    target.preset = preset_name
     self:_rebuildEffectiveConfig()
-    self:saveSettings()
+    if scope == "book" then
+        self:saveBookSettings()
+    else
+        self:saveSettings()
+    end
     if layout_changed then
         self:invalidateCaches()
     end
@@ -231,25 +287,27 @@ function BetweenTheLines:applyPreset(preset_name, opts)
 end
 
 function BetweenTheLines:onReadSettings(config)
+    self.book_overrides = {}
     if config then
-        local override = config:readSetting(DOC_SETTING_ENABLED)
-        if override == true or override == false then
-            self.book_enabled_override = override
-        else
-            self.book_enabled_override = nil
+        local saved_cfg = config:readSetting(DOC_SETTING_CONFIG)
+        if type(saved_cfg) == "table" then
+            for k, v in pairs(saved_cfg) do
+                if LinesConfig.DEFAULTS[k] ~= nil then
+                    self.book_overrides[k] = v
+                end
+            end
+        end
+        local legacy = config:readSetting(LEGACY_DOC_SETTING_ENABLED)
+        if (legacy == true or legacy == false) and self.book_overrides.enabled == nil then
+            self.book_overrides.enabled = legacy
         end
     end
+    self:_rebuildEffectiveConfig()
     self:invalidateCaches()
 end
 
 function BetweenTheLines:onSaveSettings()
-    if self.ui and self.ui.doc_settings then
-        if self.book_enabled_override == nil then
-            self.ui.doc_settings:delSetting(DOC_SETTING_ENABLED)
-        else
-            self.ui.doc_settings:saveSetting(DOC_SETTING_ENABLED, self.book_enabled_override)
-        end
-    end
+    self:saveBookSettings()
 end
 
 function BetweenTheLines:invalidateCaches()
@@ -694,19 +752,34 @@ function BetweenTheLines:onDispatcherRegisterActions()
     })
 end
 
-function BetweenTheLines:onBetweenTheLinesToggle()
-    if not self:isCreDocument() then
+function BetweenTheLines:_requireCreForAction()
+    if self:isCreDocument() then
         return true
     end
-    if self.book_enabled_override ~= nil then
-        self.book_enabled_override = not self.book_enabled_override
-        self:requestRepaint("partial")
+    Notification:notify(_("Between the Lines only works with reflowable books"))
+    return false
+end
+
+function BetweenTheLines:_notifyToggleScope(scope)
+    local on = self:isEffectivelyEnabled()
+    if scope == "book" then
+        Notification:notify(on
+            and _("Between the Lines: enabled for this book")
+            or _("Between the Lines: disabled for this book"))
     else
-        self:setOption("enabled", not self.cfg.enabled, { refresh_type = "partial" })
+        Notification:notify(on
+            and _("Between the Lines: enabled for all books")
+            or _("Between the Lines: disabled for all books"))
     end
-    Notification:notify(self:isEffectivelyEnabled()
-        and _("Between the Lines: enabled")
-        or _("Between the Lines: disabled"))
+end
+
+function BetweenTheLines:onBetweenTheLinesToggle()
+    if not self:_requireCreForAction() then
+        return true
+    end
+    local scope = (self.edit_scope == "book" or self:_hasBookOverride("enabled")) and "book" or "global"
+    self:setOption("enabled", not self.cfg.enabled, { scope = scope, refresh_type = "partial" })
+    self:_notifyToggleScope(scope)
     return true
 end
 
@@ -720,7 +793,7 @@ local function nextInList(list, cur)
 end
 
 function BetweenTheLines:onBetweenTheLinesCyclePreset()
-    if not self:isCreDocument() then
+    if not self:_requireCreForAction() then
         return true
     end
     local nxt = nextInList(LinesConfig.PRESET_ORDER, self.cfg.preset)
@@ -730,7 +803,7 @@ function BetweenTheLines:onBetweenTheLinesCyclePreset()
 end
 
 function BetweenTheLines:onBetweenTheLinesCycleLineStyle()
-    if not self:isCreDocument() then
+    if not self:_requireCreForAction() then
         return true
     end
     local nxt = nextInList(LinesConfig.LINE_STYLES, self.cfg.line_style)
@@ -740,7 +813,7 @@ function BetweenTheLines:onBetweenTheLinesCycleLineStyle()
 end
 
 function BetweenTheLines:onBetweenTheLinesCycleLineMode()
-    if not self:isCreDocument() then
+    if not self:_requireCreForAction() then
         return true
     end
     local nxt = nextInList(LinesConfig.LINE_MODES, self.cfg.line_mode)
@@ -813,37 +886,24 @@ function BetweenTheLines:addToMainMenu(menu_items)
         }
     end
 
-    local per_book_menu = {
+    local scope_menu = {
         {
-            text = _("Follow global setting"),
+            text = _("All books"),
             radio = true,
-            checked_func = function() return self.book_enabled_override == nil end,
+            checked_func = function() return self.edit_scope == "global" end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                self.book_enabled_override = nil
-                self:requestRepaint("ui")
+                self.edit_scope = "global"
                 if touchmenu_instance then touchmenu_instance:updateItems() end
             end,
         },
         {
-            text = _("Always on for this book"),
+            text = _("This book only"),
             radio = true,
-            checked_func = function() return self.book_enabled_override == true end,
+            checked_func = function() return self.edit_scope == "book" end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
-                self.book_enabled_override = true
-                self:requestRepaint("ui")
-                if touchmenu_instance then touchmenu_instance:updateItems() end
-            end,
-        },
-        {
-            text = _("Always off for this book"),
-            radio = true,
-            checked_func = function() return self.book_enabled_override == false end,
-            keep_menu_open = true,
-            callback = function(touchmenu_instance)
-                self.book_enabled_override = false
-                self:requestRepaint("ui")
+                self.edit_scope = "book"
                 if touchmenu_instance then touchmenu_instance:updateItems() end
             end,
         },
@@ -852,7 +912,10 @@ function BetweenTheLines:addToMainMenu(menu_items)
     local position_menu = {
         {
             text_func = function()
-                return T(_("Horizontal reach: %1"), LINE_REACH_LABELS[self.cfg.line_reach] or self.cfg.line_reach)
+                return self:_markOverride(
+                    T(_("Horizontal reach: %1"), LINE_REACH_LABELS[self.cfg.line_reach] or self.cfg.line_reach),
+                    "line_reach"
+                )
             end,
             sub_item_table = self:_makeRadioItems(
                 "line_reach", LinesConfig.LINE_REACHES, LINE_REACH_LABELS
@@ -860,7 +923,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
-                return T(_("Screen edge inset: %1 px"), self.cfg.line_inset)
+                return self:_markOverride(T(_("Screen edge inset: %1 px"), self.cfg.line_inset), "line_inset")
             end,
             enabled_func = function() return self.cfg.line_reach == "screen_inset" end,
             keep_menu_open = true,
@@ -878,7 +941,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
-                return T(_("Top/bottom grid margin: %1 px"), self.cfg.line_v_inset)
+                return self:_markOverride(T(_("Top/bottom grid margin: %1 px"), self.cfg.line_v_inset), "line_v_inset")
             end,
             enabled_func = function() return self.cfg.line_mode == "uniform" end,
             keep_menu_open = true,
@@ -890,14 +953,16 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     step = 2,
                     hold_step = 10,
                     unit = "px",
-                    marks_custom = false,
                     touchmenu_instance = touchmenu_instance,
                 })
             end,
         },
         {
             text_func = function()
-                return T(_("Uniform grid alignment: %1"), UNIFORM_ANCHOR_LABELS[self.cfg.uniform_anchor] or self.cfg.uniform_anchor)
+                return self:_markOverride(
+                    T(_("Uniform grid alignment: %1"), UNIFORM_ANCHOR_LABELS[self.cfg.uniform_anchor] or self.cfg.uniform_anchor),
+                    "uniform_anchor"
+                )
             end,
             enabled_func = function() return self.cfg.line_mode == "uniform" end,
             sub_item_table = self:_makeRadioItems(
@@ -907,7 +972,10 @@ function BetweenTheLines:addToMainMenu(menu_items)
         {
             text_func = function()
                 local v = self.cfg.line_v_offset
-                return T(_("Baseline offset: %1 px"), v > 0 and ("+" .. v) or tostring(v))
+                return self:_markOverride(
+                    T(_("Baseline offset: %1 px"), v > 0 and ("+" .. v) or tostring(v)),
+                    "line_v_offset"
+                )
             end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
@@ -918,7 +986,6 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     step = 1,
                     hold_step = 3,
                     unit = "px",
-                    marks_custom = false,
                     touchmenu_instance = touchmenu_instance,
                 })
             end,
@@ -928,7 +995,10 @@ function BetweenTheLines:addToMainMenu(menu_items)
     local behavior_menu = {
         {
             text_func = function()
-                return T(_("Status bar (footer): %1"), FOOTER_MODE_LABELS[self.cfg.footer_mode] or self.cfg.footer_mode)
+                return self:_markOverride(
+                    T(_("Status bar (footer): %1"), FOOTER_MODE_LABELS[self.cfg.footer_mode] or self.cfg.footer_mode),
+                    "footer_mode"
+                )
             end,
             sub_item_table = self:_makeRadioItems(
                 "footer_mode", LinesConfig.FOOTER_MODES, FOOTER_MODE_LABELS
@@ -936,14 +1006,19 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
-                return T(_("Two-page mode: %1"), TWO_PAGE_LABELS[self.cfg.two_page_mode] or self.cfg.two_page_mode)
+                return self:_markOverride(
+                    T(_("Two-page mode: %1"), TWO_PAGE_LABELS[self.cfg.two_page_mode] or self.cfg.two_page_mode),
+                    "two_page_mode"
+                )
             end,
             sub_item_table = self:_makeRadioItems(
                 "two_page_mode", LinesConfig.TWO_PAGE_MODES, TWO_PAGE_LABELS
             ),
         },
         {
-            text = _("Hide on covers & image pages"),
+            text_func = function()
+                return self:_markOverride(_("Hide on covers & image pages"), "hide_on_images")
+            end,
             checked_func = function() return self.cfg.hide_on_images end,
             keep_menu_open = true,
             callback = function(touchmenu_instance)
@@ -954,7 +1029,10 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
-                return T(_("Image coverage threshold: %1%"), self.cfg.image_hide_threshold)
+                return self:_markOverride(
+                    T(_("Image coverage threshold: %1%"), self.cfg.image_hide_threshold),
+                    "image_hide_threshold"
+                )
             end,
             enabled_func = function() return self.cfg.hide_on_images end,
             keep_menu_open = true,
@@ -966,14 +1044,16 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     step = 5,
                     hold_step = 15,
                     unit = "%",
-                    marks_custom = false,
                     touchmenu_instance = touchmenu_instance,
                 })
             end,
         },
         {
             text_func = function()
-                return T(_("Night Mode: %1"), NIGHT_MODE_LABELS[self.cfg.night_mode_behavior] or self.cfg.night_mode_behavior)
+                return self:_markOverride(
+                    T(_("Night Mode: %1"), NIGHT_MODE_LABELS[self.cfg.night_mode_behavior] or self.cfg.night_mode_behavior),
+                    "night_mode_behavior"
+                )
             end,
             sub_item_table = self:_makeRadioItems(
                 "night_mode_behavior", LinesConfig.NIGHT_MODES, NIGHT_MODE_LABELS
@@ -981,7 +1061,10 @@ function BetweenTheLines:addToMainMenu(menu_items)
         },
         {
             text_func = function()
-                return T(_("Line color tint: %1"), COLOR_TINT_LABELS[self.cfg.line_tint] or self.cfg.line_tint)
+                return self:_markOverride(
+                    T(_("Line color tint: %1"), COLOR_TINT_LABELS[self.cfg.line_tint] or self.cfg.line_tint),
+                    "line_tint"
+                )
             end,
             enabled_func = isColorScreen,
             sub_item_table = self:_makeRadioItems(
@@ -997,55 +1080,59 @@ function BetweenTheLines:addToMainMenu(menu_items)
         sub_item_table = {
             {
                 text_func = function()
-                    if self.book_enabled_override == true then
-                        return _("Enable (forced on for this book)")
-                    elseif self.book_enabled_override == false then
-                        return _("Enable (forced off for this book)")
-                    end
-                    return _("Enable")
+                    return T(_("Settings apply to: %1"),
+                        self.edit_scope == "book" and _("This book only") or _("All books"))
+                end,
+                sub_item_table = scope_menu,
+            },
+            {
+                text_func = function()
+                    return self:_markOverride(_("Enable"), "enabled")
                 end,
                 checked_func = function()
                     return self:isEffectivelyEnabled()
                 end,
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    if self.book_enabled_override ~= nil then
-                        self.book_enabled_override = not self.book_enabled_override
-                        self:requestRepaint("ui")
-                        if touchmenu_instance then
-                            touchmenu_instance:updateItems()
-                        end
-                    else
-                        self:setOption("enabled", not self.cfg.enabled, {
-                            touchmenu_instance = touchmenu_instance,
-                        })
-                    end
+                    local scope = self.edit_scope or "global"
+                    self:setOption("enabled", not self.cfg.enabled, {
+                        scope = scope,
+                        touchmenu_instance = touchmenu_instance,
+                    })
+                    self:_notifyToggleScope(scope)
                 end,
             },
             {
-                text_func = function()
-                    local state = _("Global")
-                    if self.book_enabled_override == true then
-                        state = _("On")
-                    elseif self.book_enabled_override == false then
-                        state = _("Off")
-                    end
-                    return T(_("This book override: %1"), state)
+                text = _("Clear this book's overrides"),
+                enabled_func = function()
+                    return next(LinesConfig.diff(self.global_cfg, self.book_overrides)) ~= nil
                 end,
                 separator = true,
-                sub_item_table = per_book_menu,
+                keep_menu_open = true,
+                callback = function(touchmenu_instance)
+                    UIManager:show(ConfirmBox:new{
+                        text = _("Clear all Between the Lines overrides for this book and revert to global settings?"),
+                        ok_text = _("Clear"),
+                        ok_callback = function()
+                            self:clearBookOverrides({ touchmenu_instance = touchmenu_instance })
+                        end,
+                    })
+                end,
             },
             {
                 text_func = function()
                     local label = PRESET_LABELS[self.cfg.preset] or _("Custom")
-                    return T(_("Preset: %1"), label)
+                    return self:_markOverride(T(_("Preset: %1"), label), "preset")
                 end,
                 separator = true,
                 sub_item_table = preset_items,
             },
             {
                 text_func = function()
-                    return T(_("Line mode: %1"), LINE_MODE_LABELS[self.cfg.line_mode] or self.cfg.line_mode)
+                    return self:_markOverride(
+                        T(_("Line mode: %1"), LINE_MODE_LABELS[self.cfg.line_mode] or self.cfg.line_mode),
+                        "line_mode"
+                    )
                 end,
                 sub_item_table = self:_makeRadioItems(
                     "line_mode", LinesConfig.LINE_MODES, LINE_MODE_LABELS
@@ -1053,7 +1140,10 @@ function BetweenTheLines:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
-                    return T(_("Line style: %1"), LINE_STYLE_LABELS[self.cfg.line_style] or self.cfg.line_style)
+                    return self:_markOverride(
+                        T(_("Line style: %1"), LINE_STYLE_LABELS[self.cfg.line_style] or self.cfg.line_style),
+                        "line_style"
+                    )
                 end,
                 sub_item_table = self:_makeRadioItems(
                     "line_style", LinesConfig.LINE_STYLES, LINE_STYLE_LABELS
@@ -1061,7 +1151,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
-                    return T(_("Line thickness: %1 px"), self.cfg.line_thickness)
+                    return self:_markOverride(T(_("Line thickness: %1 px"), self.cfg.line_thickness), "line_thickness")
                 end,
                 sub_item_table = self:_makeRadioItems(
                     "line_thickness", { 1, 2 }, { [1] = _("1 px (hairline)"), [2] = _("2 px") }
@@ -1069,7 +1159,7 @@ function BetweenTheLines:addToMainMenu(menu_items)
             },
             {
                 text_func = function()
-                    return T(_("Line darkness: %1%"), self.cfg.line_darkness)
+                    return self:_markOverride(T(_("Line darkness: %1%"), self.cfg.line_darkness), "line_darkness")
                 end,
                 separator = true,
                 keep_menu_open = true,
@@ -1097,13 +1187,17 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 text = _("Reset to defaults"),
                 keep_menu_open = true,
                 callback = function(touchmenu_instance)
-                    self.global_cfg = LinesConfig.normalize(nil)
-                    self:_rebuildEffectiveConfig()
-                    self:saveSettings()
-                    self:invalidateCaches()
-                    self:requestRepaint("ui")
-                    if touchmenu_instance then
-                        touchmenu_instance:updateItems()
+                    if self.edit_scope == "book" then
+                        self:clearBookOverrides({ touchmenu_instance = touchmenu_instance })
+                    else
+                        self.global_cfg = LinesConfig.normalize(nil)
+                        self:_rebuildEffectiveConfig()
+                        self:saveSettings()
+                        self:invalidateCaches()
+                        self:requestRepaint("ui")
+                        if touchmenu_instance then
+                            touchmenu_instance:updateItems()
+                        end
                     end
                 end,
             },

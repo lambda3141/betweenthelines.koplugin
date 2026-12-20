@@ -491,7 +491,11 @@ do
             end,
         }
     end
-    package.preload["ui/widget/notification"] = function() return { notify = function() end } end
+    local last_notification = nil
+    package.preload["ui/widget/confirmbox"] = function() return { new = function(_, o) return o end } end
+    package.preload["ui/widget/notification"] = function()
+        return { notify = function(_, msg) last_notification = msg end }
+    end
     package.preload["ui/widget/spinwidget"] = function() return { new = function(_, o) return o end } end
     package.preload["ui/uimanager"] = function() return { setDirty = function() end, show = function() end } end
     package.preload["ui/time"] = function()
@@ -763,14 +767,55 @@ do
     plugin:applyPreset("classic_ruled")
     checkEq(plugin.cfg.preset, "classic_ruled", "applying preset does not switch preset to custom")
 
-    -- Toggle + per-book override + teardown
+    -- Toggle + Section 4 per-book settings, legacy migration, notifications & teardown
+    plugin.edit_scope = "global"
+    plugin:clearBookOverrides()
     plugin:onBetweenTheLinesToggle()
-    checkEq(plugin:isEffectivelyEnabled(), false, "toggle disables plugin")
+    checkEq(plugin:isEffectivelyEnabled(), false, "toggle disables plugin globally")
+    check(last_notification:find("all books") ~= nil, "global toggle notification mentions all books")
     plugin:onBetweenTheLinesToggle()
-    checkEq(plugin:isEffectivelyEnabled(), true, "toggle re-enables plugin")
-    plugin.book_enabled_override = false
+    checkEq(plugin:isEffectivelyEnabled(), true, "toggle re-enables plugin globally")
+
+    -- Legacy betweenthelines_enabled migration + cleanup on save
+    mock_ui.doc_settings._t = { betweenthelines_enabled = false }
+    plugin:onReadSettings(mock_ui.doc_settings)
+    checkEq(plugin:isEffectivelyEnabled(), false, "legacy betweenthelines_enabled migrated into book_overrides")
     plugin:onSaveSettings()
-    checkEq(mock_ui.doc_settings._t["betweenthelines_enabled"], false, "per-book override saved")
+    checkEq(mock_ui.doc_settings._t["betweenthelines_enabled"], nil, "legacy key deleted on save")
+    checkEq(mock_ui.doc_settings._t["betweenthelines_config"].enabled, false, "migrated override written to betweenthelines_config")
+
+    -- Toggle in book scope mentions "this book"
+    plugin:onBetweenTheLinesToggle()
+    checkEq(plugin:isEffectivelyEnabled(), true, "toggle in book override re-enables for this book")
+    check(last_notification:find("this book") ~= nil, "book toggle notification mentions this book")
+
+    -- Preset applied in "book" scope only affects the book; global stays untouched
+    plugin.edit_scope = "book"
+    plugin:applyPreset("dotted_notebook")
+    checkEq(plugin.cfg.line_style, "dotted", "book preset applies to effective config")
+    checkEq(plugin.global_cfg.line_style, "solid", "book preset does not change global config")
+    -- onSaveSettings writes only keys that differ from global
+    plugin:onSaveSettings()
+    local saved_book = mock_ui.doc_settings._t["betweenthelines_config"]
+    checkEq(saved_book.line_style, "dotted", "diff saves differing key line_style")
+    checkEq(saved_book.line_thickness, nil, "diff omits key identical to global (line_thickness)")
+
+    -- Clear book overrides reverts to global
+    plugin:clearBookOverrides()
+    checkEq(plugin.cfg.line_style, "solid", "clearBookOverrides reverts effective config to global")
+    checkEq(mock_ui.doc_settings._t["betweenthelines_config"], nil, "clearBookOverrides deletes doc_settings key")
+    plugin.edit_scope = "global"
+
+    -- Non-CRE document feedback on Dispatcher actions
+    local orig_provider = mock_doc.provider
+    mock_doc.provider = "mupdf"
+    plugin:onBetweenTheLinesToggle()
+    check(last_notification:find("reflowable") ~= nil, "non-CRE toggle notifies reflowable-only message")
+    last_notification = nil
+    plugin:onBetweenTheLinesCyclePreset()
+    check(last_notification:find("reflowable") ~= nil, "non-CRE cycle preset notifies reflowable-only message")
+    mock_doc.provider = orig_provider
+
     plugin:onCloseDocument()
     checkEq(mock_view.view_modules["betweenthelines"], nil, "onCloseDocument removes view module")
     checkEq(plugin._orig_view_paintTo, nil, "onCloseDocument unhooks view.paintTo")

@@ -174,6 +174,38 @@ local function clampByte(v)
     return v
 end
 
+function LinesConfig.merge(base, overrides)
+    local out = {}
+    if type(base) == "table" then
+        for k, v in pairs(base) do
+            out[k] = v
+        end
+    end
+    if type(overrides) == "table" then
+        for k, v in pairs(overrides) do
+            if v ~= nil then
+                out[k] = v
+            end
+        end
+    end
+    return out
+end
+
+function LinesConfig.diff(global_cfg, overrides)
+    local out = {}
+    if type(overrides) ~= "table" then
+        return out
+    end
+    for k, v in pairs(overrides) do
+        if LinesConfig.DEFAULTS[k] ~= nil and v ~= nil then
+            if type(global_cfg) ~= "table" or global_cfg[k] ~= v then
+                out[k] = v
+            end
+        end
+    end
+    return out
+end
+
 function LinesConfig.normalize(saved)
     local cfg = {}
     local src = type(saved) == "table" and saved or {}
