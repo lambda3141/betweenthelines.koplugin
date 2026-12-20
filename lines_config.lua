@@ -70,6 +70,10 @@ LinesConfig.DEFAULTS = {
     margin_rule_gap = 8,            -- 0..60 scaled px from text column edge
     margin_rule_darkness = 40,      -- 5..85% darkness
     margin_rule_tint = "match_lines", -- "match_lines" | "red"
+
+    -- Alternating shaded bands (F8)
+    alternate_bands = false,        -- shade every second ruled line band
+    band_darkness = 8,              -- 3..40% darkness
 }
 
 LinesConfig.PRESET_KEYS = {
@@ -85,6 +89,8 @@ LinesConfig.PRESET_KEYS = {
     "margin_rule_gap",
     "margin_rule_darkness",
     "margin_rule_tint",
+    "alternate_bands",
+    "band_darkness",
     "body_text_only",
     "hybrid_max_gap_lines",
 }
@@ -190,6 +196,7 @@ LinesConfig.NUMERIC_BOUNDS = {
     hybrid_max_gap_lines = { 0, 10 },
     margin_rule_gap = { 0, 60 },
     margin_rule_darkness = { 5, 85 },
+    band_darkness = { 3, 40 },
     image_hide_threshold = { 15, 85 },
 }
 

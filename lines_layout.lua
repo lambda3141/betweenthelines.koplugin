@@ -795,4 +795,60 @@ function LinesLayout.computeMarginRules(cols, horiz_lines, cfg, scale)
     return items
 end
 
+--- Compute alternating shaded band items (F8) between sorted rule Ys per column.
+function LinesLayout.computeAlternateBands(cols, horiz_lines, step_y, cfg, scale)
+    if not cfg or not cfg.alternate_bands or not cols or #cols == 0 or not horiz_lines or #horiz_lines == 0 then
+        return {}
+    end
+    local thick = (cfg.line_thickness == 2) and 2 or 1
+    local est_step = max(10, floor((step_y or 24) + 0.5))
+
+    local by_col = {}
+    for c = 1, #cols do by_col[c] = {} end
+    for i = 1, #horiz_lines do
+        local seg = horiz_lines[i]
+        local cx = (seg.x0 + seg.x1) * 0.5
+        for c = 1, #cols do
+            local col = cols[c]
+            if cx >= col.x0 and cx < col.x1 then
+                local list = by_col[c]
+                list[#list + 1] = seg
+                break
+            end
+        end
+    end
+
+    local items = {}
+    for c = 1, #cols do
+        local col = cols[c]
+        local list = by_col[c]
+        if #list > 0 then
+            sort(list, function(a, b) return a.y < b.y end)
+            local col_x0, col_x1 = computeLineSpan(col, cfg, scale)
+            for i = 1, #list, 2 do
+                local cur = list[i]
+                local by0
+                if i == 1 then
+                    by0 = max(col.y0, cur.y - est_step)
+                else
+                    by0 = list[i - 1].y + thick
+                end
+                local by1 = cur.y - 1
+                if by1 >= by0 then
+                    items[#items + 1] = {
+                        kind = "band",
+                        x0 = col_x0,
+                        y0 = by0,
+                        x1 = col_x1,
+                        y1 = by1,
+                        role = "band",
+                        col = c,
+                    }
+                end
+            end
+        end
+    end
+    return items
+end
+
 return LinesLayout

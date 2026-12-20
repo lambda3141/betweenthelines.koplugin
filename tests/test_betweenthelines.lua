@@ -170,6 +170,8 @@ end
 -- ============================================================================
 
 local LinesConfig = require("lines_config")
+local LinesLayout = require("lines_layout")
+local LinesRenderer = require("lines_renderer")
 
 do
     local cfg = LinesConfig.normalize(nil)
@@ -247,8 +249,6 @@ end
 -- ============================================================================
 -- 2. LinesLayout tests
 -- ============================================================================
-
-local LinesLayout = require("lines_layout")
 
 do
     local cfg = LinesConfig.normalize(nil)
@@ -583,13 +583,50 @@ do
     check(mc_color.r > mc_color.g and mc_color.r > mc_color.b, "F6: red margin tint is red on color screen")
     checkEq(mc_eink.r, mc_eink.g, "F6: red margin tint falls back to neutral gray on e-ink")
     cfg.margin_rule = "off"
+
+    -- F8: alternating shaded bands
+    cfg.alternate_bands = true
+    cfg.band_darkness = 10
+    local sample_rules = {
+        { x0 = 20, x1 = 180, y = 40 },
+        { x0 = 20, x1 = 180, y = 70 },
+        { x0 = 20, x1 = 180, y = 100 },
+        { x0 = 20, x1 = 180, y = 130 },
+    }
+    local small_cols = LinesLayout.computeColumns({
+        screen_w = 200, screen_h = 200,
+        margins = { left = 20, right = 20, top = 10, bottom = 10 },
+        header_h = 0, footer_h = 0, footer_visible = false,
+        visible_pages = 1, cfg = cfg, scale = 1.0,
+    })
+    local bands = LinesLayout.computeAlternateBands(small_cols, sample_rules, 30, cfg, 1.0)
+    checkEq(#bands, 2, "F8: 4 rules produce 2 alternating bands (rows 1 and 3)")
+    checkEq(bands[1].y1, 39, "F8: band 1 ends at y1 - 1")
+    checkEq(bands[2].y0, 71, "F8: band 2 starts at y2 + thickness")
+    checkEq(bands[2].y1, 99, "F8: band 2 ends at y3 - 1")
+
+    -- Verify rendering: alternating shading, black text preserved, HW vs SW night parity
+    local b_day = LinesConfig.resolveColors(cfg, false, false)
+    local b_bb = newMockBB(200, 200, TYPE_BB8, 0, 0)
+    b_bb:setPixel(100, 85, makeColor8(0))
+    LinesRenderer.drawItems(b_bb, bands, b_day, cfg, 1.0)
+    checkEq(b_bb:getPixel(100, 25).a, b_day.band.g8, "F8: band 1 shaded")
+    checkEq(b_bb:getPixel(100, 55).a, 255, "F8: gap between bands unshaded")
+    checkEq(b_bb:getPixel(100, 85).a, 0, "F8: black ink inside shaded band stays 0")
+    checkEq(b_bb:getPixel(100, 86).a, b_day.band.g8, "F8: band 2 shaded")
+
+    local b_night = LinesConfig.resolveColors(cfg, true, false)
+    local b_hw = newMockBB(200, 200, TYPE_BB8, 0, 0)
+    local b_sw = newMockBB(200, 200, TYPE_BB8, 0, 1)
+    LinesRenderer.drawItems(b_hw, bands, b_night, cfg, 1.0)
+    LinesRenderer.drawItems(b_sw, bands, b_night, cfg, 1.0)
+    checkEq(b_hw:getDisplayedGray(100, 85, true), b_sw:getDisplayedGray(100, 85, false), "F8: night HW/SW parity on shaded band")
+    cfg.alternate_bands = false
 end
 
 -- ============================================================================
 -- 3. LinesRenderer tests (all buffer types, rotations, HW vs SW Night Mode)
 -- ============================================================================
-
-local LinesRenderer = require("lines_renderer")
 
 do
     local W, H = 200, 260
@@ -1145,6 +1182,22 @@ do
     local ms = ((t1 - t0) / N) * 1000
     io.write(string.format("\nBenchmark (1072x1448 BB8, %d ruled lines): %.3f ms / page\n", #lines, ms))
     check(ms < 10, "per-page draw under 10ms")
+
+    -- F8 benchmark: alternating shaded bands (half the page shaded)
+    cfg.alternate_bands = true
+    local b_items = LinesLayout.computeAlternateBands(cols, lines, 46, cfg, 1.88)
+    for i = 1, #lines do b_items[#b_items + 1] = lines[i] end
+    local bc = LinesConfig.resolveColors(cfg, false, false)
+    local b_runs = 20
+    local tb0 = os.clock()
+    for _ = 1, b_runs do
+        LinesRenderer.drawItems(bb, b_items, bc, cfg, 1.88)
+    end
+    local tb1 = os.clock()
+    local b_ms = ((tb1 - tb0) / b_runs) * 1000
+    io.write(string.format("Benchmark (1072x1448 BB8, alternating bands): %.3f ms / page\n", b_ms))
+    check(b_ms < 10, "F8: alternating shaded bands draw under 10ms")
+    cfg.alternate_bands = false
 end
 
 io.write(string.format("Results: %d passed, %d failed\n", passed, failed))

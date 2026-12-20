@@ -704,6 +704,11 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     })
 
     local items = {}
+    local step_est = (self._rhythm_cache and self._rhythm_cache.step_y) or fallback_step
+    local band_items = LinesLayout.computeAlternateBands(cols, lines, step_est, self.cfg, metrics.scale)
+    for i = 1, #band_items do
+        items[#items + 1] = band_items[i]
+    end
     for i = 1, #lines do
         items[#items + 1] = lines[i]
     end
@@ -1101,6 +1106,35 @@ function BetweenTheLines:addToMainMenu(menu_items)
                 }
                 return items
             end)(),
+        },
+        {
+            text_func = function()
+                return self:_markOverride(_("Alternating shaded bands"), "alternate_bands")
+            end,
+            checked_func = function() return self.cfg.alternate_bands end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:setOption("alternate_bands", not self.cfg.alternate_bands, {
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
+        },
+        {
+            text_func = function()
+                return self:_markOverride(T(_("Band darkness: %1%"), self.cfg.band_darkness), "band_darkness")
+            end,
+            enabled_func = function() return self.cfg.alternate_bands end,
+            keep_menu_open = true,
+            callback = function(touchmenu_instance)
+                self:_openSpinSetting({
+                    key = "band_darkness",
+                    title = _("Shaded band darkness"),
+                    step = 2,
+                    hold_step = 5,
+                    unit = "%",
+                    touchmenu_instance = touchmenu_instance,
+                })
+            end,
         },
         {
             text_func = function()
