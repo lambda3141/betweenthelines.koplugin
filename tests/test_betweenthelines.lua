@@ -8,7 +8,7 @@ Run:
 local ffi = require("ffi")
 
 local script_path = arg and arg[0] or "betweenthelines.koplugin/tests/test_betweenthelines.lua"
-local plugin_dir = script_path:gsub("\\", "/"):gsub("/tests/[^/]+$", "")
+local plugin_dir = script_path:gsub("\\", "/"):gsub("/tests/[^/]+$", ""):gsub("^tests/[^/]+$", ".")
 package.path = plugin_dir .. "/?.lua;" .. package.path
 
 local TYPE_BB8 = 2
@@ -453,6 +453,50 @@ do
             if bb:getPixel(x, test_ly).a < 255 then painted = painted + 1 else blank = blank + 1 end
         end
         check(painted > 5 and blank > 5, style .. " line alternates painted and blank pixels")
+    end
+
+    -- Section 6.0: 192-case golden render checksum matrix
+    local bit = require("bit")
+    local function fnv1a(data, len)
+        local h = 0x811c9dc5
+        for i = 0, len - 1 do
+            h = bit.bxor(h, data[i])
+            local lo = bit.band(h, 0xffff)
+            local hi = bit.band(bit.rshift(h, 16), 0xffff)
+            h = bit.tobit(lo * 0x0193 + bit.lshift(bit.band(hi * 0x0193 + lo * 0x0100, 0xffff), 16))
+        end
+        return string.format("%08x", h < 0 and (h + 4294967296) or h)
+    end
+    local golden = dofile(plugin_dir .. "/tests/golden_render.lua")
+    local g_lines = {
+        { x0 = 6, x1 = 57, y = 10 },
+        { x0 = 10, x1 = 53, y = 24 },
+        { x0 = 6, x1 = 57, y = 38 },
+    }
+    local g_btypes = { { "BB8", TYPE_BB8 }, { "RGB24", TYPE_BBRGB24 }, { "RGB32", TYPE_BBRGB32 }, { "BB8A", TYPE_BB8A } }
+    for _, bt in ipairs(g_btypes) do
+        for rot = 0, 3 do
+            for _, style in ipairs({ "solid", "dotted", "dashed" }) do
+                for _, mode in ipairs({ { "day", false, 0 }, { "night", true, 1 } }) do
+                    for _, thick in ipairs({ 1, 2 }) do
+                        local gbb = newMockBB(64, 48, bt[2], rot, mode[3])
+                        gbb:setPixel(20, 10, makeColor8(0))
+                        gbb:setPixel(21, 10, makeColor8(128))
+                        gbb:setPixel(22, 24, makeColor8(64))
+                        local gcfg = LinesConfig.normalize({
+                            line_style = style,
+                            line_thickness = thick,
+                            line_darkness = 28,
+                            line_tint = "notebook_blue",
+                        })
+                        local gc = LinesConfig.resolveLineColor(gcfg, mode[2], gbb:isRGB())
+                        LinesRenderer.drawRuledLines(gbb, g_lines, gcfg, gc, 1.0)
+                        local gkey = string.format("%s_r%d_%s_%s_t%d", bt[1], rot, style, mode[1], thick)
+                        checkEq(fnv1a(gbb.data, gbb.stride * gbb.h), golden[gkey], "golden " .. gkey)
+                    end
+                end
+            end
+        end
     end
 end
 
