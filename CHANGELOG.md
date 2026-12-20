@@ -4,6 +4,7 @@
 
 - Add GitHub Actions test workflow (`luajit` syntax check, `luacheck`, unit tests), `.luacheckrc`, release version/changelog validation, and cross-platform preview font lookup.
 - Centralize option updates through `BetweenTheLines:setOption` with explicit `PRESET_KEYS` and `LAYOUT_KEYS`.
+- Move page drawing into a `ReaderView` view module with a thin `paintTo` wrapper for Kaleido dithering, switch text-box extraction to the public `doc:getTextFromPositions` API, drop stale `view.img_coverage` fallback, and add `ui/time` debug timing logs.
 
 ## [0.1.0] - 2026-12-20
 

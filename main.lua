@@ -18,6 +18,7 @@ local SpinWidget = require("ui/widget/spinwidget")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
+local time = require("ui/time")
 local _ = require("gettext")
 local T = require("ffi/util").template
 
@@ -142,9 +143,9 @@ function BetweenTheLines:init()
     self._last_lines = nil
     self._last_color = nil
     self._last_scale = 1.0
-    self._paint_depth = 0
-    self._composited_in_nested = false
+    self._needs_dither = false
     self._in_view_paint = false
+    self._paint_module = nil
 
     self:loadSettings()
     self:onDispatcherRegisterActions()
@@ -266,38 +267,33 @@ function BetweenTheLines:_installPaintHooks()
     end
     local plugin = self
 
+    -- Register as a ReaderView view module (paints after highlights, dogear,
+    -- footer and flip indicator; skipped on outer partial-rerender pass).
+    if type(self.view.registerViewModule) == "function" and not self._paint_module then
+        self._paint_module = {
+            paintTo = function(_, bb, _x, _y)
+                local ok, err = pcall(plugin._compositeFullPage, plugin, plugin.view, bb)
+                if not ok then
+                    logger.warn("BetweenTheLines: composite error:", err)
+                end
+            end,
+        }
+        self.view:registerViewModule("betweenthelines", self._paint_module)
+    end
+
+    -- Thin paintTo wrapper: tracks whether we are inside a full view paint (so
+    -- the footer hook doesn't double-paint) and restores the Kaleido dithered
+    -- flag after ReaderView finishes overwriting self.dialog.dithered.
     if type(self.view.paintTo) == "function" and not self._orig_view_paintTo then
         local orig_paintTo = self.view.paintTo
         self._orig_view_paintTo = orig_paintTo
         self.view.paintTo = function(view_self, bb, x, y)
-            plugin._paint_depth = plugin._paint_depth + 1
-            local depth = plugin._paint_depth
-            if depth == 1 then
-                plugin._composited_in_nested = false
-                plugin._in_view_paint = true
-            end
-
-            local ok, err = pcall(orig_paintTo, view_self, bb, x, y)
-
-            if ok and not plugin._composited_in_nested then
-                local cok, cerr = pcall(plugin._compositeFullPage, plugin, view_self, bb)
-                if not cok then
-                    logger.warn("BetweenTheLines: composite error:", cerr)
-                end
-                if depth > 1 then
-                    plugin._composited_in_nested = true
-                end
-            end
-
-            plugin._paint_depth = plugin._paint_depth - 1
-            if plugin._paint_depth <= 0 then
-                plugin._paint_depth = 0
-                plugin._in_view_paint = false
-                plugin._composited_in_nested = false
-            end
-
-            if not ok then
-                error(err)
+            local prev = plugin._in_view_paint
+            plugin._in_view_paint = true
+            orig_paintTo(view_self, bb, x, y)
+            plugin._in_view_paint = prev
+            if not prev and plugin._needs_dither and view_self.dialog then
+                view_self.dialog.dithered = true
             end
         end
     end
@@ -321,6 +317,10 @@ function BetweenTheLines:_installPaintHooks()
 end
 
 function BetweenTheLines:_removePaintHooks()
+    if self.view and self.view.view_modules and self._paint_module then
+        self.view.view_modules["betweenthelines"] = nil
+        self._paint_module = nil
+    end
     if self.view and self._orig_view_paintTo then
         self.view.paintTo = self._orig_view_paintTo
         self._orig_view_paintTo = nil
@@ -421,8 +421,6 @@ function BetweenTheLines:_readPageMetrics(view, bb)
         if ok and type(cov) == "number" then
             img_coverage = cov
         end
-    elseif type(view.img_coverage) == "number" then
-        img_coverage = view.img_coverage
     end
 
     return {
@@ -463,12 +461,7 @@ end
 
 function BetweenTheLines:_getClusteredLines(view, metrics, cols, layout_key)
     local doc = self.ui and self.ui.document
-    local raw_doc = doc and doc._document
-    if not raw_doc
-        or not raw_doc.getTextFromPositions
-        or not raw_doc.getWordBoxesFromPositions
-        or not raw_doc.clearSelection
-    then
+    if not doc or type(doc.getTextFromPositions) ~= "function" then
         return nil
     end
 
@@ -501,19 +494,13 @@ function BetweenTheLines:_getClusteredLines(view, metrics, cols, layout_key)
     local all_boxes = {}
     for c = 1, #cols do
         local col = cols[c]
-        local ok, text_range = pcall(
-            raw_doc.getTextFromPositions, raw_doc, col.x0, metrics.header_h, col.x1 - 1, metrics.h - 1, false, false
-        )
-        pcall(raw_doc.clearSelection, raw_doc)
-
-        if ok and type(text_range) == "table" and text_range.pos0 and text_range.pos1 then
-            local ok_b, word_boxes = pcall(
-                raw_doc.getWordBoxesFromPositions, raw_doc, text_range.pos0, text_range.pos1, true
-            )
-            if ok_b and type(word_boxes) == "table" then
-                for i = 1, #word_boxes do
-                    all_boxes[#all_boxes + 1] = word_boxes[i]
-                end
+        local pos0 = { x = col.x0, y = metrics.header_h }
+        local pos1 = { x = col.x1 - 1, y = metrics.h - 1 }
+        local ok, text_range = pcall(doc.getTextFromPositions, doc, pos0, pos1, true)
+        if ok and type(text_range) == "table" and type(text_range.sboxes) == "table" then
+            local sboxes = text_range.sboxes
+            for i = 1, #sboxes do
+                all_boxes[#all_boxes + 1] = sboxes[i]
             end
         end
     end
@@ -535,6 +522,7 @@ end
 function BetweenTheLines:_compositeFullPage(view, bb)
     self._last_lines = nil
     self._last_color = nil
+    self._needs_dither = false
 
     if not self:isEffectivelyEnabled() or not self:isCreDocument() or not bb then
         return
@@ -580,10 +568,12 @@ function BetweenTheLines:_compositeFullPage(view, bb)
         self._line_cache_order = {}
     end
 
+    local t_ext0 = time.now()
     local clustered = nil
     if self.cfg.line_mode == "per_line" or not self._rhythm_cache then
         clustered = self:_getClusteredLines(view, metrics, cols, layout_key)
     end
+    local extract_ms = time.to_ms(time.now() - t_ext0)
 
     local lines, updated_rhythm = LinesLayout.computeRuledLines({
         cols = cols,
@@ -608,15 +598,14 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     self._last_lines = lines
     self._last_color = color
     self._last_scale = metrics.scale
+    self._needs_dither = (color.is_color == true)
+        and (Device ~= nil and Device.hasKaleidoWfm ~= nil and Device:hasKaleidoWfm() == true)
 
+    local t_draw0 = time.now()
     LinesRenderer.drawRuledLines(bb, lines, self.cfg, color, metrics.scale)
+    local draw_ms = time.to_ms(time.now() - t_draw0)
 
-    if color.is_color
-        and view.dialog
-        and Device and Device.hasKaleidoWfm and Device:hasKaleidoWfm()
-    then
-        view.dialog.dithered = true
-    end
+    logger.dbg("BetweenTheLines: extract", extract_ms, "draw", draw_ms, "lines", #lines)
 end
 
 function BetweenTheLines:_compositeFooterStrip(footer, bb)

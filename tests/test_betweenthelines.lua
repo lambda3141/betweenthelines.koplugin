@@ -386,7 +386,7 @@ do
     local mock_night = false
     local registered_actions = {}
     local saved_settings = {}
-    local clear_selection_calls = 0
+    local get_text_calls = 0
 
     package.preload["datastorage"] = function() return { getSettingsDir = function() return "/tmp" end } end
     package.preload["device"] = function()
@@ -416,6 +416,13 @@ do
     package.preload["ui/widget/notification"] = function() return { notify = function() end } end
     package.preload["ui/widget/spinwidget"] = function() return { new = function(_, o) return o end } end
     package.preload["ui/uimanager"] = function() return { setDirty = function() end, show = function() end } end
+    package.preload["ui/time"] = function()
+        local t = 0
+        return {
+            now = function() t = t + 1000; return t end,
+            to_ms = function(dt) return math.floor(dt / 1000) end,
+        }
+    end
     package.preload["ui/widget/container/widgetcontainer"] = function()
         local WC = {}
         function WC:extend(o) o = o or {}; setmetatable(o, { __index = self }); return o end
@@ -446,7 +453,13 @@ do
         dialog = { dithered = false },
         view_mode = "page",
         currently_scrolling = false,
+        view_modules = {},
     }
+    function mock_view:registerViewModule(name, widget)
+        widget.view = self
+        widget.ui = self.ui
+        self.view_modules[name] = widget
+    end
     mock_view.paintTo = function(self, bb, x, y)
         if mock_nested then
             mock_nested = false
@@ -454,21 +467,14 @@ do
             return
         end
         self.footer:paintTo(bb, x, y)
+        for _, m in pairs(self.view_modules) do
+            m:paintTo(bb, x, y)
+        end
+        -- Mimic ReaderView overwriting dialog.dithered after view modules
+        self.dialog.dithered = nil
     end
-    local mock_raw_doc = {
-        getTextFromPositions = function() return { pos0 = "p0", pos1 = "p1", text = "hello" } end,
-        getWordBoxesFromPositions = function()
-            return {
-                { x0 = 40, y0 = 60, x1 = 160, y1 = 76 },
-                { x0 = 40, y0 = 84, x1 = 160, y1 = 100 },
-                { x0 = 40, y0 = 108, x1 = 160, y1 = 124 },
-            }
-        end,
-        clearSelection = function() clear_selection_calls = clear_selection_calls + 1 end,
-    }
     local mock_doc = {
         provider = "crengine",
-        _document = mock_raw_doc,
         configurable = { line_spacing = 100 },
         getPageMargins = function() return { left = 40, right = 40, top = 40, bottom = 40 } end,
         getHeaderHeight = function() return 0 end,
@@ -479,6 +485,20 @@ do
         getDocumentRenderingHash = function() return "h1" end,
         getPartialRerenderingsCount = function() return 0 end,
         getDrawnImagesStatistics = function() return mock_img_cov > 0 and 1 or 0, mock_img_cov end,
+        getTextFromPositions = function(_, _pos0, _pos1, do_not_draw)
+            get_text_calls = get_text_calls + 1
+            checkEq(do_not_draw, true, "getTextFromPositions passes do_not_draw_selection=true")
+            return {
+                pos0 = "p0",
+                pos1 = "p1",
+                text = "hello",
+                sboxes = {
+                    { x = 40, y = 60, w = 120, h = 16 },
+                    { x = 40, y = 84, w = 120, h = 16 },
+                    { x = 40, y = 108, w = 120, h = 16 },
+                },
+            }
+        end,
     }
     local mock_ui = {
         rolling = {},
@@ -517,13 +537,44 @@ do
     mock_img_cov = 0.0
 
     -- Drag selection safety
-    local prev_clear = clear_selection_calls
+    local prev_calls = get_text_calls
     mock_ui.highlight.hold_pos = { x = 50, y = 50 }
     plugin:invalidateCaches()
     plugin.cfg.line_mode = "per_line"
     mock_view:paintTo(newMockBB(200, 260, TYPE_BB8, 0, 0), 0, 0)
-    checkEq(clear_selection_calls, prev_clear, "never calls clearSelection during active drag")
+    checkEq(get_text_calls, prev_calls, "never calls getTextFromPositions during active drag")
     mock_ui.highlight.hold_pos = nil
+
+    -- Kaleido dithered flag survives ReaderView resetting dialog.dithered after view_modules
+    plugin:setOption("line_tint", "notebook_blue")
+    local rgb_bb = newMockBB(200, 260, TYPE_BBRGB24, 0, 0)
+    mock_view.dialog.dithered = false
+    mock_view:paintTo(rgb_bb, 0, 0)
+    checkEq(mock_view.dialog.dithered, true, "Kaleido dithered set to true after paintTo for colored tint")
+    plugin:setOption("line_tint", "neutral")
+
+    -- Footer strip: full paint doesn't double-darken; standalone footer repaint restores line
+    plugin:setOption("line_mode", "uniform")
+    plugin:setOption("footer_mode", "behind_footer")
+    plugin:setOption("line_v_inset", 0)
+    local fbb = newMockBB(200, 260, TYPE_BB8, 0, 0)
+    mock_view:paintTo(fbb, 0, 0)
+    local footer_line_y = nil
+    for i = 1, #(plugin._last_lines or {}) do
+        if plugin._last_lines[i].y >= 230 then
+            footer_line_y = plugin._last_lines[i].y
+            break
+        end
+    end
+    check(footer_line_y ~= nil, "behind_footer places a line inside the footer strip")
+    if footer_line_y then
+        local exp_c = LinesConfig.resolveLineColor(plugin.cfg, false, false).g8
+        checkEq(fbb:getPixel(100, footer_line_y).a, exp_c, "full paint draws footer-strip line once (not darkened twice)")
+        mock_footer:paintTo(fbb, 0, 0)
+        checkEq(fbb:getPixel(100, footer_line_y).a, exp_c, "standalone footer repaint restores line in footer strip")
+    end
+    plugin:setOption("footer_mode", "above_footer")
+    plugin:setOption("line_v_inset", 18)
 
     -- Night mode disable option
     mock_night = true
@@ -555,6 +606,7 @@ do
     plugin:onSaveSettings()
     checkEq(mock_ui.doc_settings._t["betweenthelines_enabled"], false, "per-book override saved")
     plugin:onCloseDocument()
+    checkEq(mock_view.view_modules["betweenthelines"], nil, "onCloseDocument removes view module")
     checkEq(plugin._orig_view_paintTo, nil, "onCloseDocument unhooks view.paintTo")
     checkEq(plugin._orig_footer_paintTo, nil, "onCloseDocument unhooks footer.paintTo")
 end
