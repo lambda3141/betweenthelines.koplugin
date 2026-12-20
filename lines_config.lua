@@ -18,6 +18,7 @@ local LinesConfig = {}
 LinesConfig.LINE_MODES = { "uniform", "per_line" }
 LinesConfig.LINE_STYLES = { "solid", "dotted", "dashed" }
 LinesConfig.LINE_REACHES = { "screen_inset", "text_width", "edge_to_edge" }
+LinesConfig.UNIFORM_ANCHORS = { "per_page", "fixed" }
 LinesConfig.FOOTER_MODES = { "above_footer", "behind_footer" }
 LinesConfig.TWO_PAGE_MODES = { "split", "continuous" }
 LinesConfig.NIGHT_MODES = { "adapt", "disable" }
@@ -46,6 +47,7 @@ LinesConfig.DEFAULTS = {
     line_darkness = 25,             -- 5..85% darkness
 
     -- Layout & smart behavior
+    uniform_anchor = "per_page",    -- "per_page" | "fixed"
     footer_mode = "above_footer",   -- "above_footer" | "behind_footer"
     two_page_mode = "split",        -- "split" | "continuous"
     hide_on_images = true,          -- auto-hide lines on covers / image-heavy pages
@@ -75,6 +77,7 @@ LinesConfig.LAYOUT_KEYS = {
     two_page_mode = true,
     footer_mode = true,
     line_mode = true,
+    uniform_anchor = true,
 }
 
 LinesConfig.PRESETS = {
@@ -135,6 +138,7 @@ local VALID_SETS = {
     line_mode = makeSet(LinesConfig.LINE_MODES),
     line_style = makeSet(LinesConfig.LINE_STYLES),
     line_reach = makeSet(LinesConfig.LINE_REACHES),
+    uniform_anchor = makeSet(LinesConfig.UNIFORM_ANCHORS),
     footer_mode = makeSet(LinesConfig.FOOTER_MODES),
     two_page_mode = makeSet(LinesConfig.TWO_PAGE_MODES),
     night_mode_behavior = makeSet(LinesConfig.NIGHT_MODES),

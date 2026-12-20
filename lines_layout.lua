@@ -480,15 +480,22 @@ function LinesLayout.computeRuledLines(params)
     -- "uniform" grid mode: use book-wide rhythm step (frozen after 12 samples),
     -- falling back to single-page measurement or font-size estimate.
     local step_y = updated_rhythm and updated_rhythm.step_y or nil
-    local anchor_y = updated_rhythm and updated_rhythm.anchor_y or nil
+    local modal_h = updated_rhythm and updated_rhythm.modal_h or nil
+    local anchor_y = params.anchor_y
+    if anchor_y == nil then
+        anchor_y = updated_rhythm and updated_rhythm.anchor_y or nil
+    end
 
     if not step_y and clustered_by_col and not (updated_rhythm and updated_rhythm.step_hist) then
         for c = 1, #cols do
-            local m_step, m_anchor = LinesLayout.measureLineRhythm(clustered_by_col[c], fallback_step)
+            local m_step, m_anchor, _run, m_h = LinesLayout.measureLineRhythm(clustered_by_col[c], fallback_step, modal_h)
             if m_step and m_anchor then
                 step_y = m_step
-                anchor_y = m_anchor
-                updated_rhythm = { step_y = step_y, anchor_y = anchor_y }
+                modal_h = modal_h or m_h
+                if anchor_y == nil then
+                    anchor_y = m_anchor
+                end
+                updated_rhythm = { step_y = step_y, anchor_y = anchor_y, modal_h = modal_h }
                 break
             end
         end
@@ -499,6 +506,8 @@ function LinesLayout.computeRuledLines(params)
         step_y = 10
     end
 
+    local use_per_page_anchor = (cfg.uniform_anchor ~= "fixed")
+
     for c = 1, #cols do
         local col = cols[c]
         local lx0, lx1 = computeLineSpan(col, cfg, scale)
@@ -507,8 +516,8 @@ function LinesLayout.computeRuledLines(params)
 
         if y_max > y_min then
             local col_anchor = anchor_y
-            if clustered_by_col and clustered_by_col[c] then
-                local _, c_anchor = LinesLayout.measureLineRhythm(clustered_by_col[c], fallback_step)
+            if use_per_page_anchor and clustered_by_col and clustered_by_col[c] then
+                local _, c_anchor = LinesLayout.measureLineRhythm(clustered_by_col[c], step_y, modal_h)
                 if c_anchor then
                     col_anchor = c_anchor
                 end

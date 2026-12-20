@@ -333,6 +333,56 @@ do
     LinesLayout.updateBookRhythm(br, "p:3", { normal_lines }, 34)
     checkNear(br.step_y, 36, 0.2, "B4: normal page sets accurate step_y=36")
     checkEq(br.frozen, true, "B4: rhythm freezes after >= 12 samples")
+
+    -- B2: longest-run body anchor ignores heading; per_page vs fixed uniform anchoring
+    local page_a = {
+        { x0 = 70, y0 = 60, x1 = 420, y1 = 112 }, -- 52px tall heading (not body height)
+        { x0 = 70, y0 = 192, x1 = 900, y1 = 218 }, -- body h=26 -> baseline = 218 - 5.2 = 212.8 (~213)
+        { x0 = 70, y0 = 228, x1 = 900, y1 = 254 },
+        { x0 = 70, y0 = 264, x1 = 900, y1 = 290 },
+        { x0 = 70, y0 = 300, x1 = 900, y1 = 326 },
+        { x0 = 70, y0 = 336, x1 = 900, y1 = 362 },
+    }
+    local page_b = {
+        { x0 = 70, y0 = 204, x1 = 900, y1 = 230 }, -- shifted +12px -> baseline ~225
+        { x0 = 70, y0 = 240, x1 = 900, y1 = 266 },
+        { x0 = 70, y0 = 276, x1 = 900, y1 = 302 },
+        { x0 = 70, y0 = 312, x1 = 900, y1 = 338 },
+    }
+    cfg.line_mode = "uniform"
+    cfg.line_v_offset = 0
+    cfg.uniform_anchor = "per_page"
+    local la = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { page_a }, cached_rhythm = br,
+    })
+    local hit_213 = false
+    for i = 1, #la do
+        if math.abs(la[i].y - 213) <= 1 then hit_213 = true end
+    end
+    check(hit_213, "B2: heading ignored, grid passes through body baseline y=213 +/- 1")
+
+    local lb = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { page_b }, cached_rhythm = br,
+    })
+    local hit_225 = false
+    for i = 1, #lb do
+        if math.abs(lb[i].y - 225) <= 1 then hit_225 = true end
+    end
+    check(hit_225, "B2: per_page gives page B its own phase y=225 +/- 1")
+
+    cfg.uniform_anchor = "fixed"
+    local lb_fixed = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { page_b }, cached_rhythm = br,
+    })
+    local la_fixed = LinesLayout.computeRuledLines({
+        cols = cols, cfg = cfg, scale = 1.0,
+        clustered_by_col = { page_a }, cached_rhythm = br,
+    })
+    checkEq(la_fixed[1].y, lb_fixed[1].y, "B2: fixed mode keeps identical book-wide phase across pages")
+    cfg.uniform_anchor = "per_page"
 end
 
 -- ============================================================================

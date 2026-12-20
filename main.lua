@@ -56,6 +56,11 @@ local LINE_REACH_LABELS = {
     edge_to_edge = _("Edge to edge"),
 }
 
+local UNIFORM_ANCHOR_LABELS = {
+    per_page = _("Align to each page"),
+    fixed = _("Fixed book-wide grid"),
+}
+
 local FOOTER_MODE_LABELS = {
     above_footer = _("Stop above status bar"),
     behind_footer = _("Continue behind status bar"),
@@ -581,7 +586,8 @@ function BetweenTheLines:_compositeFullPage(view, bb)
     local t_ext0 = time.now()
     local clustered = nil
     local need_rhythm = not (self._rhythm_cache and self._rhythm_cache.frozen)
-    if self.cfg.line_mode == "per_line" or need_rhythm then
+    local need_page_anchor = (self.cfg.line_mode == "uniform" and self.cfg.uniform_anchor == "per_page")
+    if self.cfg.line_mode == "per_line" or need_rhythm or need_page_anchor then
         clustered = self:_getClusteredLines(view, metrics, cols)
     end
     local extract_ms = time.to_ms(time.now() - t_ext0)
@@ -881,6 +887,15 @@ function BetweenTheLines:addToMainMenu(menu_items)
                     touchmenu_instance = touchmenu_instance,
                 })
             end,
+        },
+        {
+            text_func = function()
+                return T(_("Uniform grid alignment: %1"), UNIFORM_ANCHOR_LABELS[self.cfg.uniform_anchor] or self.cfg.uniform_anchor)
+            end,
+            enabled_func = function() return self.cfg.line_mode == "uniform" end,
+            sub_item_table = self:_makeRadioItems(
+                "uniform_anchor", LinesConfig.UNIFORM_ANCHORS, UNIFORM_ANCHOR_LABELS
+            ),
         },
         {
             text_func = function()
